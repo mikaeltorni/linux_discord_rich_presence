@@ -1,0 +1,151 @@
+//! Minimal Discord IPC client over a Unix domain socket (std-only).
+//!
+//! Protocol: each message is an 8-byte little-endian header (u32 opcode,
+//! u32 payload length) followed by a UTF-8 JSON payload. Opcode 0 is the
+//! handshake (`{"v":1,"client_id":...}`); opcode 1 carries commands such as
+//! SET_ACTIVITY. Sockets are discovered as `discord-ipc-0..9` in
+//! `$XDG_RUNTIME_DIR` (falling back to `/tmp`).
+
+use crate::acc_stats;
+use crate::presence;
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// IPC opcode for the initial handshake.
+pub const OP_HANDSHAKE: u32 = 0;
+/// IPC opcode for command/data frames.
+pub const OP_FRAME: u32 = 1;
+
+/// Find the first existing Discord IPC socket.
+///
+/// Parameters: none (uses $XDG_RUNTIME_DIR, then /tmp).
+/// Returns: Some(socket path) when Discord is running, else None.
+pub fn find_discord_socket() -> Option<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    for base in [runtime, PathBuf::from("/tmp")] {
+        for i in 0..10 {
+            let candidate = base.join(format!("discord-ipc-{i}"));
+            if candidate.exists() {
+                println!("find_discord_socket return={candidate:?}");
+                return Some(candidate);
+            }
+        }
+    }
+    println!("find_discord_socket return=None");
+    None
+}
+
+/// Write one framed IPC message.
+///
+/// Parameters: stream - connected socket; op - opcode; payload - JSON text.
+/// Returns: io::Result of the write.
+pub fn write_frame(stream: &mut UnixStream, op: u32, payload: &str) -> std::io::Result<()> {
+    println!("write_frame parameters op={op} payload_len={}", payload.len());
+    stream.write_all(&op.to_le_bytes())?;
+    stream.write_all(&(payload.len() as u32).to_le_bytes())?;
+    stream.write_all(payload.as_bytes())?;
+    stream.flush()
+}
+
+/// Read one framed IPC message.
+///
+/// Parameters: stream - connected socket.
+/// Returns: io::Result of (opcode, JSON payload text).
+pub fn read_frame(stream: &mut UnixStream) -> std::io::Result<(u32, String)> {
+    let mut header = [0u8; 8];
+    stream.read_exact(&mut header)?;
+    let op = u32::from_le_bytes(header[0..4].try_into().unwrap_or([0; 4]));
+    let len = u32::from_le_bytes(header[4..8].try_into().unwrap_or([0; 4])) as usize;
+    let mut buf = vec![0u8; len];
+    stream.read_exact(&mut buf)?;
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    println!("read_frame return op={op} payload_len={}", text.len());
+    Ok((op, text))
+}
+
+/// Connect to the socket and perform the IPC handshake.
+///
+/// Parameters: socket - IPC socket path; client_id - Discord application id.
+/// Returns: io::Result of the handshaken stream (READY received).
+pub fn connect_and_handshake(socket: &Path, client_id: &str) -> std::io::Result<UnixStream> {
+    println!("connect_and_handshake parameters socket={socket:?} client_id={client_id}");
+    let mut stream = UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    let hello = json!({ "v": 1, "client_id": client_id }).to_string();
+    write_frame(&mut stream, OP_HANDSHAKE, &hello)?;
+    let (op, body) = read_frame(&mut stream)?;
+    if op != OP_FRAME {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("unexpected handshake opcode {op}: {body}"),
+        ));
+    }
+    Ok(stream)
+}
+
+/// Send one SET_ACTIVITY command frame.
+///
+/// Parameters: stream - handshaken socket; payload - SET_ACTIVITY JSON.
+/// Returns: io::Result of the write.
+pub fn send_activity(stream: &mut UnixStream, payload: &Value) -> std::io::Result<()> {
+    println!("send_activity parameters payload={payload}");
+    write_frame(stream, OP_FRAME, &payload.to_string())
+}
+
+/// Connect, handshake, compute stats, send one redacted SET_ACTIVITY frame.
+///
+/// Parameters: state_dir - ACC tracker state dir; socket - IPC socket path;
+/// client_id - Discord application id; now - current epoch seconds.
+/// Returns: Ok(sent payload) on success, Err(message) otherwise.
+pub fn run_once(state_dir: &Path, socket: &Path, client_id: &str, now: i64) -> Result<Value, String> {
+    println!("run_once parameters state_dir={state_dir:?} socket={socket:?} now={now}");
+    let stats = acc_stats::load_stats(state_dir, now);
+    let activity = presence::build_activity(&stats, now);
+    let payload = presence::build_set_activity(std::process::id(), &activity, &format!("ldrp-{now}"));
+    let mut stream = connect_and_handshake(socket, client_id).map_err(|e| e.to_string())?;
+    send_activity(&mut stream, &payload).map_err(|e| e.to_string())?;
+    // Drain the ack/dispatch frame; its content is not needed.
+    let _ = read_frame(&mut stream);
+    println!("run_once return=Ok(payload)");
+    Ok(payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+    use std::thread;
+
+    #[test]
+    fn frame_roundtrip_over_unix_socket() {
+        let dir = std::env::temp_dir().join(format!("ldrp-ipc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("discord-ipc-0");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (op, hello) = read_frame(&mut stream).unwrap();
+            assert_eq!(op, OP_HANDSHAKE);
+            assert!(hello.contains("client_id"));
+            write_frame(&mut stream, OP_FRAME, r#"{"cmd":"DISPATCH","evt":"READY","data":{}}"#).unwrap();
+            let (op2, payload) = read_frame(&mut stream).unwrap();
+            assert_eq!(op2, OP_FRAME);
+            write_frame(&mut stream, OP_FRAME, r#"{"cmd":"SET_ACTIVITY","evt":null,"data":{}}"#).unwrap();
+            payload
+        });
+        let state = dir.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let payload = run_once(&state, &socket, "123456789", 1_800_000_000).unwrap();
+        let received = server.join().unwrap();
+        assert_eq!(payload.to_string(), received);
+        assert!(payload.to_string().contains("SET_ACTIVITY"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

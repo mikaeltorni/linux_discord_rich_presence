@@ -1,0 +1,384 @@
+//! Load aggregate 24-hour activity statistics from the ACC tracker state dir.
+//!
+//! Sources (all under the ACC state directory, e.g.
+//! `~/.local/state/codex-agent-tracker`):
+//! - `daily_token_usage.json` — processed tokens per calendar day.
+//! - `daily_agent_runtime.json` — agent runtime coverage intervals (epoch
+//!   seconds) plus per-day seconds per harness.
+//! - `daily_activity.json` — commits per day (star data is deliberately never
+//!   read) and per-project maps (never read).
+//! - `agent_status_snapshot.json` — per-agent run/turn flags (only counted).
+//! - `model_status_bar.json` — fallback running/live totals.
+//! - `state.json` — per-agent model names, used only to derive the favorite
+//!   model internally; the name is never emitted.
+
+use crate::date;
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Length of the rolling activity window in seconds (24 hours).
+pub const WINDOW_SECS: i64 = 86_400;
+
+/// Aggregate redacted statistics for the trailing 24-hour window.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Stats {
+    /// Processed tokens in the last 24 hours.
+    pub tokens_24h: u64,
+    /// Agent runtime seconds inside the last 24 hours.
+    pub runtime_24h_secs: f64,
+    /// Commits in the last 24 hours.
+    pub commits_24h: u64,
+    /// Number of agents currently running (no identity, no type).
+    pub agents_running: u64,
+    /// Most-used model name inside the window; internal only, never emitted.
+    pub favorite_model: Option<String>,
+}
+
+/// Current Unix epoch seconds.
+///
+/// Parameters: none.
+/// Returns: seconds since the Unix epoch, or 0 if the clock is unavailable.
+pub fn now_epoch() -> i64 {
+    let result = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    println!("now_epoch return={result}");
+    result
+}
+
+/// Inclusive range of midnight-UTC day starts that intersect the window
+/// `[now - WINDOW_SECS, now]`. With daily keys this is yesterday and today.
+///
+/// Parameters: now - current epoch seconds.
+/// Returns: (lowest, highest) midnight epoch seconds to include.
+pub fn window_day_starts(now: i64) -> (i64, i64) {
+    println!("window_day_starts parameters now={now}");
+    let lo = date::day_start_of(now - WINDOW_SECS);
+    let hi = date::day_start_of(now);
+    println!("window_day_starts return=({lo}, {hi})");
+    (lo, hi)
+}
+
+/// Whether a "YYYY-MM-DD" key falls inside the 24-hour window.
+///
+/// Parameters: key - raw date key; now - current epoch seconds.
+/// Returns: true when the key's day intersects the window.
+pub fn date_key_in_window(key: &str, now: i64) -> bool {
+    let (lo, hi) = window_day_starts(now);
+    match date::parse_date_key(key) {
+        Some(day) => day >= lo && day <= hi,
+        None => false,
+    }
+}
+
+/// Read and parse a JSON file, returning None when missing or invalid.
+///
+/// Parameters: path - file path to read.
+/// Returns: Some(parsed JSON value) or None.
+fn read_json(path: &Path) -> Option<Value> {
+    let text = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Sum a per-day integer map over the dates inside the window.
+///
+/// Parameters: obj - JSON object whose keys are dates and values are numbers;
+/// now - current epoch seconds.
+/// Returns: sum of in-window values.
+fn sum_daily_map(obj: Option<&Value>, now: i64) -> u64 {
+    let mut total = 0u64;
+    if let Some(map) = obj.and_then(|v| v.as_object()) {
+        for (key, value) in map {
+            if date_key_in_window(key, now) {
+                if let Some(n) = value.as_u64() {
+                    total += n;
+                }
+            }
+        }
+    }
+    total
+}
+
+/// Tokens processed in the last 24 hours.
+///
+/// Parameters: state_dir - ACC tracker state directory; now - epoch seconds.
+/// Returns: token total for in-window days.
+fn read_tokens(state_dir: &Path, now: i64) -> u64 {
+    println!("read_tokens parameters state_dir={state_dir:?} now={now}");
+    let primary = read_json(&state_dir.join("daily_token_usage.json"));
+    let from_primary = sum_daily_map(primary.as_ref().and_then(|v| v.get("daily")), now);
+    if from_primary > 0 {
+        return from_primary;
+    }
+    let fallback = read_json(&state_dir.join("daily_activity.json"));
+    sum_daily_map(
+        fallback
+            .as_ref()
+            .and_then(|v| v.get("daily"))
+            .and_then(|d| d.get("tokens")),
+        now,
+    )
+}
+
+/// Agent runtime seconds inside the last 24 hours, computed from coverage
+/// intervals clipped to the window (falls back to per-day harness sums).
+///
+/// Parameters: state_dir - ACC tracker state directory; now - epoch seconds.
+/// Returns: runtime seconds within `[now - WINDOW_SECS, now]`.
+fn read_runtime(state_dir: &Path, now: i64) -> f64 {
+    println!("read_runtime parameters state_dir={state_dir:?} now={now}");
+    let doc = read_json(&state_dir.join("daily_agent_runtime.json"));
+    let window_start = (now - WINDOW_SECS) as f64;
+    let mut total = 0.0f64;
+    let mut covered = false;
+    if let Some(coverage) = doc.as_ref().and_then(|v| v.get("coverage")).and_then(|c| c.as_array()) {
+        for interval in coverage {
+            if let Some(pair) = interval.as_array() {
+                if pair.len() == 2 {
+                    if let (Some(a), Some(b)) = (pair[0].as_f64(), pair[1].as_f64()) {
+                        covered = true;
+                        total += (b.min(now as f64) - a.max(window_start)).max(0.0);
+                    }
+                }
+            }
+        }
+    }
+    if covered {
+        return total;
+    }
+    // Fallback: per-day per-harness seconds for in-window days.
+    if let Some(daily) = doc.as_ref().and_then(|v| v.get("daily")).and_then(|d| d.as_object()) {
+        for (key, harnesses) in daily {
+            if date_key_in_window(key, now) {
+                if let Some(map) = harnesses.as_object() {
+                    for value in map.values() {
+                        if let Some(secs) = value.as_f64() {
+                            total += secs.max(0.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+/// Commits in the last 24 hours. Star counters and per-project maps in
+/// `daily_activity.json` are deliberately never read.
+///
+/// Parameters: state_dir - ACC tracker state directory; now - epoch seconds.
+/// Returns: commit count for in-window days.
+fn read_commits(state_dir: &Path, now: i64) -> u64 {
+    println!("read_commits parameters state_dir={state_dir:?} now={now}");
+    let doc = read_json(&state_dir.join("daily_activity.json"));
+    sum_daily_map(
+        doc.as_ref()
+            .and_then(|v| v.get("daily"))
+            .and_then(|d| d.get("commits")),
+        now,
+    )
+}
+
+/// Number of agents currently running, counted from the status snapshot
+/// (run_active or active_turn). Agent kinds, projects and keys are never read
+/// into the count. Falls back to the status-bar totals.
+///
+/// Parameters: state_dir - ACC tracker state directory.
+/// Returns: count of running agents.
+fn read_agents_running(state_dir: &Path) -> u64 {
+    println!("read_agents_running parameters state_dir={state_dir:?}");
+    let snapshot = read_json(&state_dir.join("agent_status_snapshot.json"));
+    if let Some(by_note) = snapshot.as_ref().and_then(|v| v.get("by_note_id")).and_then(|b| b.as_object()) {
+        let mut count = 0u64;
+        for agent in by_note.values() {
+            let running = agent.get("run_active").and_then(|v| v.as_bool()).unwrap_or(false)
+                || agent.get("active_turn").and_then(|v| v.as_bool()).unwrap_or(false);
+            if running {
+                count += 1;
+            }
+        }
+        if count > 0 {
+            return count;
+        }
+    }
+    read_json(&state_dir.join("model_status_bar.json"))
+        .and_then(|v| v.get("total_running").and_then(|t| t.as_u64()))
+        .unwrap_or(0)
+}
+
+/// Most frequently used model name among agents active inside the window.
+/// The returned name stays internal; presence output redacts it.
+///
+/// Parameters: state_dir - ACC tracker state directory; now - epoch seconds.
+/// Returns: Some(model name) for the modal in-window model, else None.
+fn read_favorite_model(state_dir: &Path, now: i64) -> Option<String> {
+    println!("read_favorite_model parameters state_dir={state_dir:?} now={now}");
+    let state = read_json(&state_dir.join("state.json"));
+    let agents = state.as_ref().and_then(|v| v.get("agents")).and_then(|a| a.as_object())?;
+    let mut counts: Vec<(String, u64)> = Vec::new();
+    for agent in agents.values() {
+        let name = agent.get("model_name").and_then(|m| m.as_str()).unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let ts = ["last_activity_at", "last_worked_at", "session_started_at"]
+            .iter()
+            .find_map(|k| agent.get(k).and_then(|v| v.as_str()).and_then(date::parse_iso8601));
+        let in_window = match ts {
+            Some(t) => t >= now - WINDOW_SECS && t <= now + 60,
+            None => true, // undated agents still count toward the favorite
+        };
+        if !in_window {
+            continue;
+        }
+        match counts.iter_mut().find(|(n, _)| n == name) {
+            Some(entry) => entry.1 += 1,
+            None => counts.push((name.to_string(), 1)),
+        }
+    }
+    counts
+        .into_iter()
+        .max_by_key(|(_, c)| *c)
+        .map(|(n, _)| n)
+        .filter(|n| !n.is_empty())
+}
+
+/// Load all aggregate statistics for the trailing 24-hour window. Missing or
+/// unreadable files degrade to zero values instead of failing.
+///
+/// Parameters: state_dir - ACC tracker state directory; now - epoch seconds.
+/// Returns: populated Stats struct.
+pub fn load_stats(state_dir: &Path, now: i64) -> Stats {
+    println!("load_stats parameters state_dir={state_dir:?} now={now}");
+    let stats = Stats {
+        tokens_24h: read_tokens(state_dir, now),
+        runtime_24h_secs: read_runtime(state_dir, now),
+        commits_24h: read_commits(state_dir, now),
+        agents_running: read_agents_running(state_dir),
+        favorite_model: read_favorite_model(state_dir, now),
+    };
+    println!(
+        "load_stats return tokens_24h={} runtime_24h_secs={} commits_24h={} agents_running={} favorite_model_redacted={}",
+        stats.tokens_24h,
+        stats.runtime_24h_secs,
+        stats.commits_24h,
+        stats.agents_running,
+        stats.favorite_model.is_some()
+    );
+    stats
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn fixture_state(dir: &Path, now: i64) {
+        let (y, m, d) = date::civil_from_days(now.div_euclid(86_400));
+        let fmt = |offset_days: i64| -> String {
+            let (yy, mm, dd) = date::civil_from_days(now.div_euclid(86_400) + offset_days);
+            format!("{yy:04}-{mm:02}-{dd:02}")
+        };
+        let _ = (y, m, d);
+        let today = fmt(0);
+        let yesterday = fmt(-1);
+        let old = fmt(-10);
+        fs::write(
+            dir.join("daily_token_usage.json"),
+            format!(
+                r#"{{"updated_at":"x","token_metric":"processed","daily":{{"{today}":1000,"{yesterday}":500,"{old}":999999}}}}"#
+            ),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("daily_agent_runtime.json"),
+            format!(
+                r#"{{"first_observed_at":0,"coverage":[[{a},{b}],[{c},{d}]],"daily":{{"{today}":{{"codex":100.0}}}}}}"#,
+                a = now - 3600,
+                b = now - 600,
+                c = now - 90_000,
+                d = now - 89_000,
+            ),
+        )
+        .unwrap();
+        let mut commits = serde_json::Map::new();
+        commits.insert(today.clone(), 3.into());
+        commits.insert(yesterday.clone(), 2.into());
+        commits.insert(old.clone(), 77.into());
+        let mut tokens = serde_json::Map::new();
+        tokens.insert(today.clone(), 1000.into());
+        let mut stars = serde_json::Map::new();
+        stars.insert(old.clone(), 5.into());
+        let mut star_actors = serde_json::Map::new();
+        star_actors.insert(old.clone(), serde_json::json!({ "added": ["secret_actor"] }));
+        let mut daily = serde_json::Map::new();
+        daily.insert("commits".to_string(), commits.into());
+        daily.insert("stars".to_string(), stars.into());
+        daily.insert("star_actors".to_string(), star_actors.into());
+        daily.insert("tokens".to_string(), tokens.into());
+        let mut doc = serde_json::Map::new();
+        doc.insert("updated_at".to_string(), "x".into());
+        doc.insert("daily".to_string(), daily.into());
+        doc.insert(
+            "projects".to_string(),
+            serde_json::json!({ "/home/mk/projects/secret_project": { "commits": 3 } }),
+        );
+        fs::write(dir.join("daily_activity.json"), Value::Object(doc).to_string()).unwrap();
+        fs::write(
+            dir.join("agent_status_snapshot.json"),
+            r#"{"by_note_id":{"a":{"run_active":true,"active_turn":true,"kind":"codex","project_path":"/home/mk/projects/secret_project"},"b":{"run_active":true,"active_turn":false,"kind":"vibe"},"c":{"run_active":false,"active_turn":false,"kind":"codex"}}}"#,
+        )
+        .unwrap();
+        let day = date::day_start_of(now);
+        let iso = |secs: i64| -> String {
+            let (yy, mm, dd) = date::civil_from_days(secs.div_euclid(86_400));
+            let rem = secs.rem_euclid(86_400);
+            format!(
+                "{yy:04}-{mm:02}-{dd:02}T{:02}:{:02}:{:02}+00:00",
+                rem / 3600,
+                (rem % 3600) / 60,
+                rem % 60
+            )
+        };
+        let _ = day;
+        fs::write(
+            dir.join("state.json"),
+            format!(
+                r#"{{"agents":{{"a":{{"model_name":"Secret Model X","last_activity_at":"{}"}},"b":{{"model_name":"Secret Model X","last_activity_at":"{}"}},"c":{{"model_name":"Other Model","last_activity_at":"{}"}}}}}}"#,
+                iso(now - 60),
+                iso(now - 120),
+                iso(now - 90_000)
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn loads_redacted_aggregates_for_window() {
+        let now = date::parse_date_key("2026-12-04").unwrap() + 12 * 3600;
+        let dir = std::env::temp_dir().join(format!("ldrp-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fixture_state(&dir, now);
+        let stats = load_stats(&dir, now);
+        assert_eq!(stats.tokens_24h, 1500); // today + yesterday, old day excluded
+        assert_eq!(stats.runtime_24h_secs, 3000.0); // only the in-window interval
+        assert_eq!(stats.commits_24h, 5); // today + yesterday only
+        assert_eq!(stats.agents_running, 2); // counted, kinds never read into output
+        assert_eq!(stats.favorite_model.as_deref(), Some("Secret Model X"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_files_degrade_to_zero() {
+        let dir = std::env::temp_dir().join(format!("ldrp-empty-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let stats = load_stats(&dir, 1_800_000_000);
+        assert_eq!(stats, Stats::default());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
