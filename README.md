@@ -60,6 +60,14 @@ Create an application at <https://discord.com/developers/applications>, add a Ri
 
 Without a client id the daemon stays alive and waits, logging what is missing.
 
+## Troubleshooting "presence did not show up"
+
+1. **Client id missing** — the daemon only connects when a client id is configured (`--client-id`, `DISCORD_RICH_PRESENCE_CLIENT_ID`, or `~/.config/linux-discord-rich-presence/client_id`). Run `linux-discord-rich-presence --once` and read the error: `no Discord client id configured` means exactly that. Discord closes the IPC connection with `{"code":4000,"message":"Invalid Client ID"}` when the id is wrong — the daemon surfaces that message.
+2. **Asset missing** — upload a rich-presence asset named `logo` in the Discord application's Rich Presence settings; otherwise Discord rejects the activity with an asset error (surfaced the same way).
+3. **Discord setting** — in Discord, User Settings → Activity Privacy → "Share your activity" must be on.
+4. **Discord running** — the socket `discord-ipc-0..9` must exist under `$XDG_RUNTIME_DIR` (including `snap.*` subdirectories) or `/tmp`; start Discord first.
+5. **Service state** — `systemctl --user is-active linux-discord-rich-presence.service` should be `active`; `systemctl --user restart linux-discord-rich-presence.service` after changing the binary or config.
+
 ## Daemon usage
 
 ```bash
