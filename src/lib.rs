@@ -9,3 +9,4 @@ pub mod acc_stats;
 pub mod date;
 pub mod ipc;
 pub mod presence;
+pub mod setup;

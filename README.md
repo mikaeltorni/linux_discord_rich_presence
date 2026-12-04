@@ -53,10 +53,13 @@ The core builds the Rust binary (`cargo build --release`), installs it to `~/.lo
 
 ### Discord application
 
-Create an application at <https://discord.com/developers/applications>, add a Rich Presence asset named `logo`, and provide the application's client id via one of:
+Create an application at <https://discord.com/developers/applications> (about one minute, no server or hosting involved — the id is just an identifier), add a Rich Presence asset named `logo`, then run the one-command setup:
 
-- `--client-id` flag / `DISCORD_RICH_PRESENCE_CLIENT_ID` env var, or
-- `~/.config/linux-discord-rich-presence/client_id`.
+```bash
+linux-discord-rich-presence setup <CLIENT_ID> --test
+```
+
+`setup` validates the id (17–20 digits), saves it to `~/.config/linux-discord-rich-presence/client_id` with mode `0600` (directory `0700`), prints only a masked form (`…5678`), and with `--test` immediately sends one presence update so you see any Discord error (e.g. `Invalid Client ID`). The id is **never written into the repository** — the repo's `.gitignore` lists `client_id` and `tests/no_secrets_in_repo.rs` fails if any 15+ digit secret is ever committed. The running daemon picks the saved id up on its next 15-second cycle; no restart needed. You can also pass the id per-run via `--client-id` or `DISCORD_RICH_PRESENCE_CLIENT_ID` without saving it.
 
 Without a client id the daemon stays alive and waits, logging what is missing.
 

@@ -24,3 +24,8 @@ rather than in `agent_command_center` or `linux_configuration_setup`.
   `--reconfigure`, `--uninstall`, `--export-selection`) resolved from the
   licensed `.installer-support/` package; discovery/help/export stay
   side-effect free.
+- The Discord application client id is a secret: `setup <CLIENT_ID>` writes it
+  only to `~/.config/linux-discord-rich-presence/client_id` (0600) — never
+  into this repo. Never commit it; `.gitignore` lists `client_id` and
+  `tests/no_secrets_in_repo.rs` fails the suite if a 15+ digit run appears in
+  tracked sources (only known synthetic test ids are allowed).

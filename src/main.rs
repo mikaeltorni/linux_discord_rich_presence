@@ -8,9 +8,18 @@
 use linux_discord_rich_presence::acc_stats;
 use linux_discord_rich_presence::ipc;
 use linux_discord_rich_presence::presence;
+use linux_discord_rich_presence::setup;
 use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::Duration;
+
+/// Parsed top-level action.
+enum Action {
+    /// Normal run modes (daemon, --once, --dry-run).
+    Run(Args),
+    /// `setup <CLIENT_ID> [--test]`: save the id to the user config, optionally test.
+    Setup { client_id: String, test: bool },
+}
 
 /// Parsed command-line arguments.
 struct Args {
@@ -44,6 +53,10 @@ fn usage() -> &'static str {
      \x20 --interval SECS   Update interval in seconds (default: 15)\n\
      \x20 --once            Send one presence update and exit\n\
      \x20 --dry-run         Print the redacted payload as JSON without connecting\n\
+     \x20 setup CLIENT_ID [--test]\n\
+     \x20                   Save the Discord application client id to the user config\n\
+     \x20                   (~/.config/linux-discord-rich-presence/client_id, mode 0600,\n\
+     \x20                   never the repository); --test also sends one presence update\n\
      \x20 --help            Show this help\n\
      \x20 --version         Show the version"
 }
@@ -76,20 +89,35 @@ fn resolve_client_id(args: &Args) -> Option<String> {
     if let Some(id) = std::env::var_os("DISCORD_RICH_PRESENCE_CLIENT_ID") {
         return Some(id.to_string_lossy().into_owned());
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    let file = home.join(".config/linux-discord-rich-presence/client_id");
-    std::fs::read_to_string(file)
+    std::fs::read_to_string(setup::client_id_file())
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
 }
 
-/// Parse raw CLI arguments into Args.
+/// Parse raw CLI arguments into an Action (setup subcommand or run flags).
 ///
 /// Parameters: argv - argument slice without the program name.
-/// Returns: Ok(Args) on success, Err(message) on malformed input.
-fn parse_args(argv: &[String]) -> Result<Args, String> {
-    println!("parse_args parameters argv={argv:?}");
+/// Returns: Ok(Action) on success, Err(message) on malformed input.
+fn parse_args(argv: &[String]) -> Result<Action, String> {
+    println!("parse_args parameters argv={}", mask_argv(argv));
+    if argv.first().map(|s| s.as_str()) == Some("setup") {
+        let mut id: Option<String> = None;
+        let mut test = false;
+        let mut i = 1;
+        while i < argv.len() {
+            match argv[i].as_str() {
+                "--test" => test = true,
+                other if id.is_none() && !other.starts_with('-') => id = Some(other.to_string()),
+                other => return Err(format!("unknown setup argument: {other}")),
+            }
+            i += 1;
+        }
+        let client_id = id.ok_or_else(|| {
+            "missing CLIENT_ID (usage: linux-discord-rich-presence setup <CLIENT_ID> [--test])".to_string()
+        })?;
+        return Ok(Action::Setup { client_id, test });
+    }
     let mut args = Args {
         state_dir: default_state_dir(),
         socket: None,
@@ -122,8 +150,21 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         }
         i += 1;
     }
-    println!("parse_args return=Ok");
-    Ok(args)
+    println!("parse_args return=Ok(Action::Run)");
+    Ok(Action::Run(args))
+}
+
+/// Render argv for logging with a setup client id replaced by its masked form.
+///
+/// Parameters: argv - raw argument slice.
+/// Returns: display string with any `setup <id>` id masked.
+fn mask_argv(argv: &[String]) -> String {
+    if argv.first().map(|s| s.as_str()) == Some("setup") && argv.len() > 1 {
+        let mut v = argv.to_vec();
+        v[1] = setup::masked(&v[1]);
+        return format!("{v:?}");
+    }
+    format!("{argv:?}")
 }
 
 /// Build the redacted payload for the current window without any socket I/O.
@@ -134,6 +175,86 @@ fn build_payload(args: &Args, now: i64) -> serde_json::Value {
     let stats = acc_stats::load_stats(&args.state_dir, now);
     let activity = presence::build_activity(&stats, now);
     presence::build_set_activity(std::process::id(), &activity, &format!("ldrp-{now}"))
+}
+
+/// Send one presence update over IPC (used by --once and setup --test).
+///
+/// Parameters: args - parsed CLI arguments (client id may come from config).
+/// Returns: process exit code (0 on success).
+fn run_single(args: &Args) -> i32 {
+    println!("run_single parameters state_dir={:?}", args.state_dir);
+    let now = acc_stats::now_epoch();
+    let socket = match &args.socket {
+        Some(s) => s.clone(),
+        None => match ipc::find_discord_socket() {
+            Some(s) => s,
+            None => {
+                eprintln!("ERROR: no Discord IPC socket found (is Discord running?)");
+                return 1;
+            }
+        },
+    };
+    let client_id = match resolve_client_id(args) {
+        Some(id) => id,
+        None => {
+            eprintln!("ERROR: no Discord client id configured (run: linux-discord-rich-presence setup <CLIENT_ID>)");
+            return 1;
+        }
+    };
+    match ipc::run_once(&args.state_dir, &socket, &client_id, now) {
+        Ok(_) => {
+            println!("run_single return=0 (update sent)");
+            0
+        }
+        Err(e) => {
+            eprintln!("ERROR: {e}");
+            1
+        }
+    }
+}
+
+/// Handle `setup <CLIENT_ID> [--test]`: save the id to the user config
+/// (never the repository), then optionally send one test update.
+///
+/// Parameters: client_id - raw client id; test - whether to send a test update.
+/// Returns: process exit code.
+fn run_setup(client_id: &str, test: bool) -> i32 {
+    println!("run_setup parameters client_id={} test={test}", setup::masked(client_id));
+    let path = match setup::save_client_id(client_id) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("ERROR: {e}");
+            return 2;
+        }
+    };
+    println!(
+        "client id saved to {} (mode 0600, outside the repository; masked: {})",
+        path.display(),
+        setup::masked(client_id)
+    );
+    if !test {
+        return 0;
+    }
+    let args = Args {
+        state_dir: default_state_dir(),
+        socket: None,
+        client_id: Some(client_id.to_string()),
+        interval: 15,
+        once: true,
+        dry_run: false,
+    };
+    run_single(&args)
+}
+
+/// Dispatch a parsed action.
+///
+/// Parameters: action - parsed Action.
+/// Returns: process exit code.
+fn dispatch(action: Action) -> i32 {
+    match action {
+        Action::Setup { client_id, test } => run_setup(&client_id, test),
+        Action::Run(args) => run(&args),
+    }
 }
 
 /// Run the daemon or single-shot update.
@@ -148,33 +269,7 @@ fn run(args: &Args) -> i32 {
         return 0;
     }
     if args.once {
-        let socket = match &args.socket {
-            Some(s) => s.clone(),
-            None => match ipc::find_discord_socket() {
-                Some(s) => s,
-                None => {
-                    eprintln!("ERROR: no Discord IPC socket found (is Discord running?)");
-                    return 1;
-                }
-            },
-        };
-        let client_id = match resolve_client_id(args) {
-            Some(id) => id,
-            None => {
-                eprintln!("ERROR: no Discord client id configured (use --client-id, DISCORD_RICH_PRESENCE_CLIENT_ID or ~/.config/linux-discord-rich-presence/client_id)");
-                return 1;
-            }
-        };
-        return match ipc::run_once(&args.state_dir, &socket, &client_id, now) {
-            Ok(_) => {
-                println!("run return=0 (single update sent)");
-                0
-            }
-            Err(e) => {
-                eprintln!("ERROR: {e}");
-                1
-            }
-        };
+        return run_single(args);
     }
     // Daemon loop: reconnect whenever the socket disappears or breaks.
     loop {
@@ -205,10 +300,10 @@ fn run(args: &Args) -> i32 {
 /// Returns: process exit code.
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
-    println!("main parameters argv={argv:?}");
+    println!("main parameters argv={}", mask_argv(&argv[1..]));
     match parse_args(&argv[1..]) {
-        Ok(args) => {
-            let code = run(&args);
+        Ok(action) => {
+            let code = dispatch(action);
             println!("main return={code}");
             std::process::exit(code);
         }

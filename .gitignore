@@ -3,3 +3,6 @@ tmp/
 .log/
 __pycache__/
 *.pyc
+# The Discord application client id must never be committed; `setup` writes it
+# only to ~/.config/linux-discord-rich-presence/client_id (mode 0600).
+client_id
