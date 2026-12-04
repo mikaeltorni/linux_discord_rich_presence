@@ -4,7 +4,8 @@
 //! u32 payload length) followed by a UTF-8 JSON payload. Opcode 0 is the
 //! handshake (`{"v":1,"client_id":...}`); opcode 1 carries commands such as
 //! SET_ACTIVITY. Sockets are discovered as `discord-ipc-0..9` in
-//! `$XDG_RUNTIME_DIR` (falling back to `/tmp`).
+//! `$XDG_RUNTIME_DIR`, its `snap.*` subdirectories (snap Discord keeps its
+//! socket in `$XDG_RUNTIME_DIR/snap.discord/`), and `/tmp`.
 
 use crate::acc_stats;
 use crate::presence;
@@ -19,25 +20,65 @@ pub const OP_HANDSHAKE: u32 = 0;
 /// IPC opcode for command/data frames.
 pub const OP_FRAME: u32 = 1;
 
-/// Find the first existing Discord IPC socket.
+/// Resolve the runtime directory: $XDG_RUNTIME_DIR when set, else
+/// /run/user/<uid> derived from /proc/self/status (systemd user services do
+/// not always inherit the variable), else /tmp.
 ///
-/// Parameters: none (uses $XDG_RUNTIME_DIR, then /tmp).
+/// Parameters: none.
+/// Returns: runtime directory path.
+pub fn runtime_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        return PathBuf::from(dir);
+    }
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("Uid:") {
+                if let Some(first) = rest.split_whitespace().next() {
+                    if let Ok(uid) = first.parse::<u32>() {
+                        return PathBuf::from(format!("/run/user/{uid}"));
+                    }
+                }
+            }
+        }
+    }
+    PathBuf::from("/tmp")
+}
+
+/// Find the first existing Discord IPC socket below a runtime directory,
+/// scanning the directory itself and its snap.* subdirectories, then /tmp.
+///
+/// Parameters: runtime - runtime directory to scan (e.g. from runtime_dir()).
 /// Returns: Some(socket path) when Discord is running, else None.
-pub fn find_discord_socket() -> Option<PathBuf> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/tmp"));
-    for base in [runtime, PathBuf::from("/tmp")] {
+pub fn find_discord_socket_in(runtime: &Path) -> Option<PathBuf> {
+    println!("find_discord_socket_in parameters runtime={runtime:?}");
+    let mut bases = vec![runtime.to_path_buf(), PathBuf::from("/tmp")];
+    if let Ok(entries) = std::fs::read_dir(runtime) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("snap.") && entry.path().is_dir() {
+                bases.push(entry.path());
+            }
+        }
+    }
+    for base in bases {
         for i in 0..10 {
             let candidate = base.join(format!("discord-ipc-{i}"));
             if candidate.exists() {
-                println!("find_discord_socket return={candidate:?}");
+                println!("find_discord_socket_in return={candidate:?}");
                 return Some(candidate);
             }
         }
     }
-    println!("find_discord_socket return=None");
+    println!("find_discord_socket_in return=None");
     None
+}
+
+/// Find the first existing Discord IPC socket on this machine.
+///
+/// Parameters: none (uses runtime_dir()).
+/// Returns: Some(socket path) when Discord is running, else None.
+pub fn find_discord_socket() -> Option<PathBuf> {
+    find_discord_socket_in(&runtime_dir())
 }
 
 /// Write one framed IPC message.
@@ -121,6 +162,24 @@ mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
     use std::thread;
+
+    #[test]
+    fn discovers_socket_in_snap_subdirectory() {
+        let dir = std::env::temp_dir().join(format!("ldrp-snap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let snap = dir.join("snap.discord");
+        std::fs::create_dir_all(&snap).unwrap();
+        std::fs::write(snap.join("discord-ipc-0"), b"").unwrap();
+        assert_eq!(
+            find_discord_socket_in(&dir),
+            Some(snap.join("discord-ipc-0"))
+        );
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        // /tmp fallback may or may not have a socket; only assert the snap hit above.
+        let _ = empty;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn frame_roundtrip_over_unix_socket() {

@@ -71,7 +71,7 @@ linux-discord-rich-presence --socket PATH   # override IPC socket
 linux-discord-rich-presence --interval 30   # update interval in seconds
 ```
 
-The IPC socket is auto-discovered as `discord-ipc-0..9` under `$XDG_RUNTIME_DIR` (then `/tmp`). The `timestamps.start` field is set to `now - runtime/24h`, so Discord's elapsed timer mirrors the 24h agent runtime.
+The IPC socket is auto-discovered as `discord-ipc-0..9` under `$XDG_RUNTIME_DIR`, its `snap.*` subdirectories (snap Discord uses `$XDG_RUNTIME_DIR/snap.discord/`), and `/tmp`; when `XDG_RUNTIME_DIR` is unset (systemd user units) it falls back to `/run/user/<uid>`. The `timestamps.start` field is set to `now - runtime/24h`, so Discord's elapsed timer mirrors the 24h agent runtime.
 
 ## Development
 
