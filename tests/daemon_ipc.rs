@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -31,29 +32,54 @@ fn accept(listener: &UnixListener) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
-/// Respond to READY and a fixed number of updates on a single stream.
+/// Acknowledge the Discord handshake on an accepted connection.
 ///
-/// Parameters: stream - mock Discord connection; updates - number of sends to expect.
-/// Returns: number of successful acknowledgments or the IPC error.
-fn acknowledge(mut stream: UnixStream, updates: usize) -> io::Result<usize> {
-    println!("acknowledge parameters stream={stream:?} updates={updates}");
-    let (op, _) = read_frame(&mut stream)?;
+/// Parameters: stream - accepted mock Discord connection.
+/// Returns: handshake result.
+fn handshake(stream: &mut UnixStream) -> io::Result<()> {
+    println!("handshake parameters stream={stream:?}");
+    let (op, _) = read_frame(stream)?;
     assert_eq!(op, OP_HANDSHAKE);
-    write_frame(&mut stream, OP_FRAME, r#"{"cmd":"DISPATCH","evt":"READY"}"#)?;
-    for _ in 0..updates {
-        let (op, body) = read_frame(&mut stream)?;
-        assert_eq!(op, OP_FRAME);
-        let request: Value = serde_json::from_str(&body)?;
-        assert_eq!(request["cmd"], "SET_ACTIVITY");
-        assert_eq!(request["args"]["activity"]["details"], "Agents running: 0");
-        let ack = json!({"cmd":"SET_ACTIVITY","evt":null,"nonce":request["nonce"]});
-        write_frame(&mut stream, OP_FRAME, &ack.to_string())?;
-    }
-    println!("acknowledge return={updates}");
-    Ok(updates)
+    write_frame(stream, OP_FRAME, r#"{"cmd":"DISPATCH","evt":"READY"}"#)?;
+    println!("handshake return=Ok(())");
+    Ok(())
 }
 
-/// Verify repeated activity survives a disconnect and preserves client-ID privacy.
+/// Capture and acknowledge one Discord activity update.
+///
+/// Parameters: stream - handshaken mock Discord connection.
+/// Returns: the activity object or explicit null sent by the daemon.
+fn acknowledge(stream: &mut UnixStream) -> io::Result<Value> {
+    println!("acknowledge parameters stream={stream:?}");
+    let (op, body) = read_frame(stream)?;
+    assert_eq!(op, OP_FRAME);
+    let request: Value = serde_json::from_str(&body)?;
+    assert_eq!(request["cmd"], "SET_ACTIVITY");
+    let activity = request["args"]
+        .get("activity")
+        .expect("explicit activity")
+        .clone();
+    let ack = json!({"cmd":"SET_ACTIVITY","evt":null,"nonce":request["nonce"]});
+    write_frame(stream, OP_FRAME, &ack.to_string())?;
+    println!("acknowledge return={activity}");
+    Ok(activity)
+}
+
+/// Replace the fixture's live agent snapshot as ACC would.
+///
+/// Parameters: root - isolated ACC state directory; running - whether an agent is active.
+/// Returns: result of writing and atomically replacing the snapshot.
+fn set_running(root: &Path, running: bool) -> io::Result<()> {
+    println!("set_running parameters root={root:?} running={running}");
+    let snapshot = json!({"by_note_id":{"agent":{"active_turn":running,"run_active":false}}});
+    let staged = root.join("status.tmp");
+    fs::write(&staged, snapshot.to_string())?;
+    let result = fs::rename(staged, root.join("agent_status_snapshot.json"));
+    println!("set_running return={result:?}");
+    result
+}
+
+/// Verify idle clears, active updates, and reconnects on the real daemon CLI.
 ///
 /// Parameters: none.
 /// Returns: None.
@@ -63,6 +89,8 @@ fn daemon_reuses_the_connection_then_reconnects() {
     let root = std::env::temp_dir().join(format!("ldrp-daemon-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let socket = root.join("discord-ipc-0");
+    fs::write(root.join("model_status_bar.json"), r#"{"total_running":2}"#).unwrap();
+    set_running(&root, false).unwrap();
     let listener = UnixListener::bind(&socket).unwrap();
     listener.set_nonblocking(true).unwrap();
     let id = "123456789012345678";
@@ -79,19 +107,39 @@ fn daemon_reuses_the_connection_then_reconnects() {
         .spawn()
         .unwrap();
 
-    let received = accept(&listener)
-        .and_then(|stream| acknowledge(stream, 2))
-        .and_then(|first| {
-            accept(&listener)
-                .and_then(|stream| acknowledge(stream, 1))
-                .map(|last| first + last)
-        });
+    let received = (|| -> io::Result<Vec<Value>> {
+        let mut connection = accept(&listener)?;
+        handshake(&mut connection)?;
+        let idle = acknowledge(&mut connection)?;
+        set_running(&root, true)?;
+        let active = acknowledge(&mut connection)?;
+        set_running(&root, false)?;
+        let cleared = acknowledge(&mut connection)?;
+        drop(connection);
+
+        let mut connection = accept(&listener)?;
+        handshake(&mut connection)?;
+        let reconnected_idle = acknowledge(&mut connection)?;
+        set_running(&root, true)?;
+        let reactivated = acknowledge(&mut connection)?;
+        Ok(vec![idle, active, cleared, reconnected_idle, reactivated])
+    })();
 
     let _ = child.kill();
     child.wait().unwrap();
     let output = fs::read_to_string(stdout).unwrap() + &fs::read_to_string(stderr).unwrap();
     fs::remove_dir_all(&root).unwrap();
-    assert_eq!(received.unwrap(), 3);
+    let updates = received.unwrap();
+    for index in [0, 2, 3] {
+        assert!(
+            updates[index].is_null(),
+            "idle update {index}: {}",
+            updates[index]
+        );
+    }
+    for index in [1, 4] {
+        assert_eq!(updates[index]["details"], "Agents running: 1");
+    }
     assert!(!output.contains(id));
     println!("daemon_reuses_the_connection_then_reconnects return=None");
 }

@@ -74,12 +74,16 @@ fn truncate_field(mut text: String, max_bytes: usize) -> String {
     text
 }
 
-/// Build the redacted `activity` object for SET_ACTIVITY.
+/// Build the redacted activity or clear it if the tracker is idle.
 ///
 /// Parameters: stats - aggregate window statistics; now - current epoch seconds.
-/// Returns: Discord activity JSON with details/state/timestamps/assets only.
+/// Returns: Discord activity JSON when agents are running, or null to clear it.
 pub fn build_activity(stats: &Stats, now: i64) -> Value {
     println!("build_activity parameters stats={stats:?} now={now}");
+    if stats.agents_running == 0 {
+        println!("build_activity return=null");
+        return Value::Null;
+    }
     let details = format!("Agents running: {}", stats.agents_running);
     let summary = format!(
         "Commits (24h): {}\nTokens (24h): {}\nRuntime (24h): {}\nFavorite: ",
@@ -116,7 +120,7 @@ pub fn build_activity(stats: &Stats, now: i64) -> Value {
 
 /// Wrap an activity object in a SET_ACTIVITY command frame payload.
 ///
-/// Parameters: pid - process id; activity - activity JSON; nonce - unique nonce string.
+/// Parameters: pid - process id; activity - activity JSON or null; nonce - unique nonce string.
 /// Returns: full IPC payload ready to send as an opcode-1 frame.
 pub fn build_set_activity(pid: u32, activity: &Value, nonce: &str) -> Value {
     println!("build_set_activity parameters pid={pid} activity={activity} nonce={nonce}");
