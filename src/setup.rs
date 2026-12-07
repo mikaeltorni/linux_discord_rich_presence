@@ -1,4 +1,4 @@
-//! One-command setup: validate and save the Discord application client id.
+//! Save the Discord application ID and configure systemd startup.
 //!
 //! The id is stored only in the user's config home
 //! (`$XDG_CONFIG_HOME/linux-discord-rich-presence/client_id`, directory 0700,
@@ -9,6 +9,9 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
+use std::process::Command;
+
+const UNIT: &str = "linux-discord-rich-presence.service";
 
 /// Path of the client-id file inside the user's config home.
 ///
@@ -94,6 +97,40 @@ pub fn save_client_id(id: &str) -> Result<PathBuf, String> {
     }
     println!("save_client_id return={} (mode 0600)", path.display());
     Ok(path)
+}
+
+/// Enable and start the installed daemon and keep the user manager alive at boot.
+///
+/// Parameters: none (applies to the calling systemd user).
+/// Returns: Ok(()) when startup is configured, or a recoverable setup error.
+pub fn enable_startup() -> Result<(), String> {
+    println!("enable_startup parameters=none");
+    run_service_command("systemctl", &["--user", "enable", "--now", UNIT])
+        .map_err(|error| {
+            format!("client id saved; could not enable the user service: {error}. Run the repository installer if the unit is missing.")
+        })?;
+    run_service_command("loginctl", &["enable-linger"]).map_err(|error| {
+        format!("the service is enabled at login; could not enable boot startup: {error}")
+    })?;
+    println!("enable_startup return=Ok(())");
+    Ok(())
+}
+
+/// Run a service manager command and include its diagnostic on failure.
+///
+/// Parameters: program - service manager executable; args - command-line tokens.
+/// Returns: Ok(()) on exit zero, or a diagnostic when the command fails.
+fn run_service_command(program: &str, args: &[&str]) -> Result<(), String> {
+    println!("run_service_command parameters program={program} args={args:?}");
+    let status = Command::new(program)
+        .args(args)
+        .status()
+        .map_err(|error| format!("{program} could not run: {error}"))?;
+    if !status.success() {
+        return Err(format!("{program} {} returned {status}", args.join(" ")));
+    }
+    println!("run_service_command return=Ok(())");
+    Ok(())
 }
 
 #[cfg(test)]

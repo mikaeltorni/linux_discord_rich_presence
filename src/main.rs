@@ -17,7 +17,7 @@ use std::time::Duration;
 enum Action {
     /// Normal run modes (daemon, --once, --dry-run).
     Run(Args),
-    /// `setup <CLIENT_ID> [--test]`: save the id to the user config, optionally test.
+    /// Save the ID, enable startup, and optionally test Discord IPC.
     Setup { client_id: String, test: bool },
 }
 
@@ -42,7 +42,8 @@ struct Args {
 /// Parameters: none.
 /// Returns: static usage string.
 fn usage() -> &'static str {
-    "linux-discord-rich-presence — redacted Discord rich presence from ACC stats (Linux only)\n\
+    println!("usage parameters=none");
+    let help = "linux-discord-rich-presence — redacted Discord rich presence from ACC stats (Linux only)\n\
      Usage: linux-discord-rich-presence [OPTIONS]\n\
      Options:\n\
      \x20 --state-dir DIR   ACC tracker state dir (default: $ACC_TRACKER_STATE_DIR or\n\
@@ -56,9 +57,12 @@ fn usage() -> &'static str {
      \x20 setup CLIENT_ID [--test]\n\
      \x20                   Save the Discord application client id to the user config\n\
      \x20                   (~/.config/linux-discord-rich-presence/client_id, mode 0600,\n\
-     \x20                   never the repository); --test also sends one presence update\n\
+     \x20                   never the repository), enable the daemon at boot, and\n\
+     \x20                   optionally send a test update to Discord with --test\n\
      \x20 --help            Show this help\n\
-     \x20 --version         Show the version"
+     \x20 --version         Show the version";
+    println!("usage return={help:?}");
+    help
 }
 
 /// Default ACC tracker state directory.
@@ -220,8 +224,7 @@ fn run_single(args: &Args) -> i32 {
     }
 }
 
-/// Handle `setup <CLIENT_ID> [--test]`: save the id to the user config
-/// (never the repository), then optionally send one test update.
+/// Save the ID, start the persistent user service and optionally test Discord IPC.
 ///
 /// Parameters: client_id - raw client id; test - whether to send a test update.
 /// Returns: process exit code.
@@ -231,6 +234,7 @@ fn run_setup(client_id: &str, test: bool) -> i32 {
         Ok(p) => p,
         Err(e) => {
             eprintln!("ERROR: {e}");
+            println!("run_setup return=2");
             return 2;
         }
     };
@@ -239,7 +243,14 @@ fn run_setup(client_id: &str, test: bool) -> i32 {
         path.display(),
         setup::masked(client_id)
     );
+    if let Err(error) = setup::enable_startup() {
+        eprintln!("ERROR: {error}");
+        println!("run_setup return=1");
+        return 1;
+    }
+    println!("Discord presence service enabled for startup and running");
     if !test {
+        println!("run_setup return=0");
         return 0;
     }
     let args = Args {
@@ -250,7 +261,9 @@ fn run_setup(client_id: &str, test: bool) -> i32 {
         once: true,
         dry_run: false,
     };
-    run_single(&args)
+    let result = run_single(&args);
+    println!("run_setup return={result}");
+    result
 }
 
 /// Dispatch a parsed action.

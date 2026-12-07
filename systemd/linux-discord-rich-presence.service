@@ -1,12 +1,11 @@
 [Unit]
 Description=Redacted Discord rich presence for ACC agent activity
 Documentation=https://github.com/mikaeltorni/linux_discord_rich_presence
-After=graphical-session.target
 
 [Service]
 Type=simple
 ExecStart=%h/.local/bin/linux-discord-rich-presence
-Restart=on-failure
+Restart=always
 RestartSec=10
 Environment=ACC_TRACKER_STATE_DIR=%h/.local/state/codex-agent-tracker
 
