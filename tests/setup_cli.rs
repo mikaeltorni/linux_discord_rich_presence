@@ -67,6 +67,27 @@ fn setup_rejects_bad_id_and_writes_nothing() {
 }
 
 #[test]
+fn setup_with_directory_at_target_gives_actionable_error() {
+    let root: PathBuf = std::env::temp_dir().join(format!("ldrp-setupdir-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let config = root.join("config");
+    let target = config.join("linux-discord-rich-presence/client_id");
+    fs::create_dir_all(&target).unwrap(); // the mistaken manual `mkdir client_id`
+
+    let out = bin()
+        .args(["setup", "123456789012345678"])
+        .env("XDG_CONFIG_HOME", &config)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("exists as a directory"), "stderr: {stderr}");
+    assert!(stderr.contains("rmdir"), "stderr should name the fix: {stderr}");
+    assert!(target.is_dir(), "the directory must be left untouched");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn setup_test_without_discord_socket_fails_with_clear_error() {
     let root: PathBuf = std::env::temp_dir().join(format!("ldrp-setuptest-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

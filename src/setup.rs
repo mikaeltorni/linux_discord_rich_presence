@@ -56,6 +56,13 @@ pub fn save_client_id(id: &str) -> Result<PathBuf, String> {
     println!("save_client_id parameters id={}", masked(id));
     validate_client_id(id)?;
     let path = client_id_file();
+    if path.is_dir() {
+        return Err(format!(
+            "{} exists as a directory — remove it with `rmdir {}` and re-run setup",
+            path.display(),
+            path.display()
+        ));
+    }
     let dir = path
         .parent()
         .ok_or_else(|| "client id path has no parent directory".to_string())?;
