@@ -6,7 +6,8 @@
 //! shows only a masked form of it.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 
 /// Path of the client-id file inside the user's config home.
@@ -22,7 +23,7 @@ pub fn client_id_file() -> PathBuf {
     base.join("linux-discord-rich-presence/client_id")
 }
 
-/// Validate a Discord application client id: 17-20 decimal digits.
+/// Validate a Discord application client id: 17–20 ASCII decimal digits.
 ///
 /// Parameters: id - raw client id text.
 /// Returns: Ok(()) when well-formed, Err(message) otherwise.
@@ -35,16 +36,23 @@ pub fn validate_client_id(id: &str) -> Result<(), String> {
             masked(id)
         ));
     }
+    println!("validate_client_id return=Ok(())");
     Ok(())
 }
 
-/// Mask a client id for logging: keep only the last 4 digits.
+/// Mask a client id with a numeric suffix when it has a safe one.
 ///
 /// Parameters: id - raw client id.
-/// Returns: masked string like "…5678".
+/// Returns: masked string like "…5678", or a fixed redaction marker.
 pub fn masked(id: &str) -> String {
-    let tail = &id[id.len().saturating_sub(4)..];
-    format!("…{tail}")
+    println!("masked parameters id=[redacted]");
+    let result = if id.len() >= 17 && id.bytes().all(|byte| byte.is_ascii_digit()) {
+        format!("…{}", &id[id.len() - 4..])
+    } else {
+        "[redacted]".to_owned()
+    };
+    println!("masked return={result}");
+    result
 }
 
 /// Save the client id to the user config file with mode 0600 (dir 0700).
@@ -69,9 +77,21 @@ pub fn save_client_id(id: &str) -> Result<PathBuf, String> {
     fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
         .map_err(|e| format!("cannot set dir permissions: {e}"))?;
-    fs::write(&path, format!("{id}\n")).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
-        .map_err(|e| format!("cannot set file permissions: {e}"))?;
+    let staged = dir.join(format!(".client_id.{}.tmp", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&staged)
+        .map_err(|error| format!("cannot stage {}: {error}", path.display()))?;
+    let saved = file
+        .set_permissions(fs::Permissions::from_mode(0o600))
+        .and_then(|()| writeln!(file, "{id}"))
+        .and_then(|()| fs::rename(&staged, &path));
+    if let Err(error) = saved {
+        let _ = fs::remove_file(&staged);
+        return Err(format!("cannot write {}: {error}", path.display()));
+    }
     println!("save_client_id return={} (mode 0600)", path.display());
     Ok(path)
 }

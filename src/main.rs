@@ -82,17 +82,14 @@ fn default_state_dir() -> PathBuf {
 /// Parameters: args - parsed CLI arguments.
 /// Returns: Some(client id) when configured, else None.
 fn resolve_client_id(args: &Args) -> Option<String> {
-    println!("resolve_client_id parameters args_client_id={:?}", args.client_id);
-    if let Some(id) = &args.client_id {
-        return Some(id.clone());
-    }
-    if let Some(id) = std::env::var_os("DISCORD_RICH_PRESENCE_CLIENT_ID") {
-        return Some(id.to_string_lossy().into_owned());
-    }
-    std::fs::read_to_string(setup::client_id_file())
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    println!("resolve_client_id parameters args_client_id_configured={}", args.client_id.is_some());
+    let id = args.client_id.clone()
+        .or_else(|| std::env::var("DISCORD_RICH_PRESENCE_CLIENT_ID").ok())
+        .or_else(|| std::fs::read_to_string(setup::client_id_file()).ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    println!("resolve_client_id return configured={}", id.is_some());
+    id
 }
 
 /// Parse raw CLI arguments into an Action (setup subcommand or run flags).
@@ -109,13 +106,14 @@ fn parse_args(argv: &[String]) -> Result<Action, String> {
             match argv[i].as_str() {
                 "--test" => test = true,
                 other if id.is_none() && !other.starts_with('-') => id = Some(other.to_string()),
-                other => return Err(format!("unknown setup argument: {other}")),
+                _ => return Err("unknown setup argument (expected CLIENT_ID [--test])".to_owned()),
             }
             i += 1;
         }
         let client_id = id.ok_or_else(|| {
             "missing CLIENT_ID (usage: linux-discord-rich-presence setup <CLIENT_ID> [--test])".to_string()
         })?;
+        println!("parse_args return=Ok(Action::Setup) test={test}");
         return Ok(Action::Setup { client_id, test });
     }
     let mut args = Args {
@@ -154,17 +152,23 @@ fn parse_args(argv: &[String]) -> Result<Action, String> {
     Ok(Action::Run(args))
 }
 
-/// Render argv for logging with a setup client id replaced by its masked form.
+/// Render command-line diagnostics with client IDs obscured.
 ///
-/// Parameters: argv - raw argument slice.
-/// Returns: display string with any `setup <id>` id masked.
+/// Parameters: argv - raw argument slice, whose values may contain an ID.
+/// Returns: display string with setup and --client-id values redacted.
 fn mask_argv(argv: &[String]) -> String {
-    if argv.first().map(|s| s.as_str()) == Some("setup") && argv.len() > 1 {
-        let mut v = argv.to_vec();
-        v[1] = setup::masked(&v[1]);
-        return format!("{v:?}");
+    println!("mask_argv parameters argv_len={}", argv.len());
+    let setup = argv.first().is_some_and(|arg| arg == "setup");
+    let mut values = argv.to_vec();
+    for (index, arg) in values.iter_mut().enumerate() {
+        let id_option = index > 0 && argv[index - 1] == "--client-id";
+        if id_option || (setup && index > 0 && arg != "--test") {
+            *arg = setup::masked(arg);
+        }
     }
-    format!("{argv:?}")
+    let result = format!("{values:?}");
+    println!("mask_argv return={result}");
+    result
 }
 
 /// Build the redacted payload for the current window without any socket I/O.
@@ -190,6 +194,7 @@ fn run_single(args: &Args) -> i32 {
             Some(s) => s,
             None => {
                 eprintln!("ERROR: no Discord IPC socket found (is Discord running?)");
+                println!("run_single return=1");
                 return 1;
             }
         },
@@ -198,6 +203,7 @@ fn run_single(args: &Args) -> i32 {
         Some(id) => id,
         None => {
             eprintln!("ERROR: no Discord client id configured (run: linux-discord-rich-presence setup <CLIENT_ID>)");
+            println!("run_single return=1");
             return 1;
         }
     };
@@ -208,6 +214,7 @@ fn run_single(args: &Args) -> i32 {
         }
         Err(e) => {
             eprintln!("ERROR: {e}");
+            println!("run_single return=1");
             1
         }
     }
@@ -263,32 +270,54 @@ fn dispatch(action: Action) -> i32 {
 /// Returns: process exit code.
 fn run(args: &Args) -> i32 {
     println!("run parameters state_dir={:?} once={} dry_run={}", args.state_dir, args.once, args.dry_run);
-    let now = acc_stats::now_epoch();
     if args.dry_run {
+        let now = acc_stats::now_epoch();
         println!("{}", serde_json::to_string_pretty(&build_payload(args, now)).unwrap_or_default());
+        println!("run return=0 (preview)");
         return 0;
     }
     if args.once {
-        return run_single(args);
+        let result = run_single(args);
+        println!("run return={result}");
+        return result;
     }
-    // Daemon loop: reconnect whenever the socket disappears or breaks.
+    run_daemon(args);
+}
+
+/// Refresh presence using the same Discord connection until it needs replacing.
+///
+/// Parameters: args - daemon options, including the ACC directory and refresh interval.
+/// Returns: never; systemd or the foreground user stops the daemon.
+fn run_daemon(args: &Args) -> ! {
+    println!("run_daemon parameters state_dir={:?} socket={:?} client_id_configured={} interval={}", args.state_dir, args.socket, args.client_id.is_some(), args.interval);
+    let mut target = None;
+    let mut stream = None;
     loop {
-        let now = acc_stats::now_epoch();
         let socket = args.socket.clone().or_else(ipc::find_discord_socket);
-        let client_id = resolve_client_id(args);
-        match (socket, client_id) {
-            (Some(socket), Some(client_id)) => {
-                if let Err(e) = ipc::run_once(&args.state_dir, &socket, &client_id, now) {
-                    println!("daemon cycle error: {e}");
+        let id = resolve_client_id(args);
+        let current = socket.zip(id);
+        if current != target {
+            target = current;
+            stream = None;
+        }
+        if let Some((socket, id)) = &target {
+            if stream.is_none() {
+                match ipc::connect_and_handshake(socket, id) {
+                    Ok(connected) => stream = Some(connected),
+                    Err(error) => eprintln!("Discord connection failed: {error}"),
                 }
             }
-            (socket, client_id) => {
-                println!(
-                    "daemon waiting: socket_found={} client_id_configured={}",
-                    socket.is_some(),
-                    client_id.is_some()
-                );
+            if let Some(connected) = stream.as_mut() {
+                match ipc::publish_activity(connected, &args.state_dir, acc_stats::now_epoch()) {
+                    Ok(_) => println!("Discord activity acknowledged"),
+                    Err(error) => {
+                        eprintln!("Discord update failed: {}", error.replace(id, "[redacted]"));
+                        stream = None;
+                    }
+                }
             }
+        } else {
+            println!("Waiting for Discord IPC and a configured application ID");
         }
         sleep(Duration::from_secs(args.interval.max(1)));
     }

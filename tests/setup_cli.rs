@@ -49,21 +49,30 @@ fn setup_saves_id_with_0600_and_masks_output() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// Verify invalid IDs, including pasted Unicode, leave the configuration untouched.
+///
+/// Parameters: none.
+/// Returns: None.
 #[test]
 fn setup_rejects_bad_id_and_writes_nothing() {
+    println!("setup_rejects_bad_id_and_writes_nothing parameters=none");
     let root: PathBuf = std::env::temp_dir().join(format!("ldrp-setupbad-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let config = root.join("config");
     fs::create_dir_all(&config).unwrap();
 
-    let out = bin()
-        .args(["setup", "not-an-id"])
-        .env("XDG_CONFIG_HOME", &config)
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(!config.join("linux-discord-rich-presence/client_id").exists());
+    for id in ["not-an-id", "𝟙𝟚a"] {
+        let out = bin()
+            .args(["setup", id])
+            .env("XDG_CONFIG_HOME", &config)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{id}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("invalid client id"));
+        assert!(!config.join("linux-discord-rich-presence/client_id").exists());
+    }
     let _ = fs::remove_dir_all(&root);
+    println!("setup_rejects_bad_id_and_writes_nothing return=None");
 }
 
 #[test]
