@@ -2,8 +2,8 @@
 //!
 //! Reads aggregate 24-hour statistics from the ACC (Agent Command Center)
 //! tracker state directory and publishes them to Discord over the local IPC
-//! socket. Only redacted aggregates are published: no repository names, agent
-//! types, model names or star data.
+//! socket. It publishes aggregate stats and the
+//! favorite model with its reasoning effort.
 
 use linux_discord_rich_presence::acc_stats;
 use linux_discord_rich_presence::ipc;

@@ -4,8 +4,13 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+/// Verify dry-run output and invalid command handling.
+///
+/// Parameters: none.
+/// Returns: None.
 #[test]
 fn dry_run_prints_redacted_payload_and_makes_no_connections() {
+    println!("dry_run_prints_redacted_payload_and_makes_no_connections parameters=none");
     let root: PathBuf = std::env::temp_dir().join(format!("ldrp-cli-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let state_dir = root.join("state");
@@ -26,8 +31,8 @@ fn dry_run_prints_redacted_payload_and_makes_no_connections() {
         .unwrap();
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("tokens/24h: 42.0k"), "stdout: {stdout}");
-    assert!(stdout.contains("favorite model: hidden"), "stdout: {stdout}");
+    assert!(stdout.contains("Tokens (24h): 42.0k"), "stdout: {stdout}");
+    assert!(stdout.contains("Favorite: Unavailable"), "stdout: {stdout}");
     assert!(!stdout.contains("Secret Model Y"), "stdout leaks model name: {stdout}");
 
     let bad = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"))
@@ -36,4 +41,5 @@ fn dry_run_prints_redacted_payload_and_makes_no_connections() {
         .unwrap();
     assert_eq!(bad.status.code(), Some(2), "unknown args must exit 2");
     let _ = fs::remove_dir_all(&root);
+    println!("dry_run_prints_redacted_payload_and_makes_no_connections return=None");
 }
