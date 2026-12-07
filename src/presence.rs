@@ -54,14 +54,24 @@ pub fn fmt_duration(secs: f64) -> String {
 /// Returns: field text shortened to at most MAX_FIELD_LEN bytes.
 pub fn clamp_field(s: String) -> String {
     println!("clamp_field parameters s={s:?}");
-    let mut result = s;
-    let mut end = result.len().min(MAX_FIELD_LEN);
-    while !result.is_char_boundary(end) {
-        end -= 1;
-    }
-    result.truncate(end);
+    let result = truncate_field(s, MAX_FIELD_LEN);
     println!("clamp_field return={result:?}");
     result
+}
+
+/// Truncate text within a byte budget without splitting a UTF-8 character.
+///
+/// Parameters: text - owned field text; max_bytes - field byte budget.
+/// Returns: text within the byte budget.
+fn truncate_field(mut text: String, max_bytes: usize) -> String {
+    println!("truncate_field parameters text={text:?} max_bytes={max_bytes}");
+    let mut end = text.len().min(max_bytes);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    println!("truncate_field return={text:?}");
+    text
 }
 
 /// Build the redacted `activity` object for SET_ACTIVITY.
@@ -70,22 +80,28 @@ pub fn clamp_field(s: String) -> String {
 /// Returns: Discord activity JSON with details/state/timestamps/assets only.
 pub fn build_activity(stats: &Stats, now: i64) -> Value {
     println!("build_activity parameters stats={stats:?} now={now}");
-    let details = clamp_field(format!(
-        "Agents running: {}\nCommits (24h): {}",
-        stats.agents_running, stats.commits_24h
-    ));
-    let favorite = match &stats.favorite_model {
-        Some(model) => match &model.effort {
-            Some(effort) => format!("{} ({effort})", model.name),
-            None => model.name.clone(),
-        },
-        None => "Unavailable".to_owned(),
-    };
-    let state = clamp_field(format!(
-        "Tokens (24h): {}\nRuntime (24h): {}\nFavorite: {favorite}",
+    let details = format!("Agents running: {}", stats.agents_running);
+    let summary = format!(
+        "Commits (24h): {}\nTokens (24h): {}\nRuntime (24h): {}\nFavorite: ",
+        stats.commits_24h,
         fmt_tokens(stats.tokens_24h),
         fmt_duration(stats.runtime_24h_secs)
-    ));
+    );
+    let (name, effort) = match &stats.favorite_model {
+        Some(model) => (
+            model.name.as_str(),
+            model
+                .effort
+                .as_deref()
+                .map_or_else(String::new, |effort| format!(" ({effort})")),
+        ),
+        None => ("Unavailable", String::new()),
+    };
+    let name = truncate_field(
+        name.to_owned(),
+        MAX_FIELD_LEN.saturating_sub(summary.len() + effort.len()),
+    );
+    let state = clamp_field(format!("{summary}{name}{effort}"));
     let start = now - stats.runtime_24h_secs.max(0.0) as i64;
     let activity = json!({
         "details": details,
@@ -152,12 +168,41 @@ mod tests {
         };
         let now = 1_800_000_000;
         let activity = build_activity(&stats, now);
-        assert_eq!(activity["details"], "Agents running: 2\nCommits (24h): 5");
-        assert_eq!(activity["state"], "Tokens (24h): 1.5k\nRuntime (24h): 50m\nFavorite: GPT-6.2 Sol");
+        assert_eq!(activity["details"], "Agents running: 2");
+        assert_eq!(
+            activity["state"],
+            "Commits (24h): 5\nTokens (24h): 1.5k\nRuntime (24h): 50m\nFavorite: GPT-6.2 Sol"
+        );
         assert_eq!(activity["timestamps"]["start"], now - 3000);
         assert!(activity["details"].as_str().unwrap().chars().count() <= MAX_FIELD_LEN);
         assert!(activity["state"].as_str().unwrap().chars().count() <= MAX_FIELD_LEN);
         println!("activity_without_known_effort return=None");
+    }
+
+    /// Verify a long model label preserves the effort and byte limit.
+    ///
+    /// Parameters: none.
+    /// Returns: None.
+    #[test]
+    fn long_model_preserves_effort() {
+        println!("long_model_preserves_effort parameters=none");
+        let stats = Stats {
+            tokens_24h: u64::MAX,
+            runtime_24h_secs: 86_400.0,
+            commits_24h: u64::MAX,
+            agents_running: 1,
+            favorite_model: Some(crate::acc_stats::FavoriteModel {
+                name: "é".repeat(24),
+                effort: Some("high".to_owned()),
+            }),
+        };
+        let activity = build_activity(&stats, 1_800_000_000);
+        let state = activity["state"].as_str().unwrap();
+        assert_eq!(activity["details"], "Agents running: 1");
+        assert_eq!(state.lines().count(), 4);
+        assert!(state.len() <= MAX_FIELD_LEN);
+        assert!(state.ends_with(" (high)"));
+        println!("long_model_preserves_effort return=None");
     }
 
     /// Verify the Discord text field limit.
