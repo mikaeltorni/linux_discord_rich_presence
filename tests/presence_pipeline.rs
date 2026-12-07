@@ -92,9 +92,9 @@ fn write_fixture_state(dir: &Path, now: i64) {
 /// Parameters: socket - path to bind; tx - channel for the captured payload.
 /// Returns: JoinHandle of the server thread.
 fn mock_discord(socket: &Path, tx: mpsc::Sender<String>) -> thread::JoinHandle<()> {
-    println!("mock_discord parameters socket={socket:?}");
+    println!("mock_discord parameters socket={socket:?} tx={tx:?}");
     let listener = UnixListener::bind(socket).unwrap();
-    thread::spawn(move || {
+    let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let (op, _hello) = read_frame(&mut stream).unwrap();
         assert_eq!(op, OP_HANDSHAKE);
@@ -104,11 +104,18 @@ fn mock_discord(socket: &Path, tx: mpsc::Sender<String>) -> thread::JoinHandle<(
         write_frame(&mut stream, OP_FRAME, r#"{"cmd":"SET_ACTIVITY","evt":null,"data":{}}"#).unwrap();
         tx.send(payload).unwrap();
         let _: Option<UnixStream> = None;
-    })
+    });
+    println!("mock_discord return={server:?}");
+    server
 }
 
+/// Verify the content sent through the public IPC entrypoint.
+///
+/// Parameters: none.
+/// Returns: None.
 #[test]
 fn end_to_end_payload_is_redacted_and_correct() {
+    println!("end_to_end_payload_is_redacted_and_correct parameters=none");
     let now = date::parse_date_key("2026-12-04").unwrap() + 12 * 3600;
     let root: PathBuf = std::env::temp_dir().join(format!("ldrp-e2e-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -146,4 +153,5 @@ fn end_to_end_payload_is_redacted_and_correct() {
         assert!(!text.contains(secret), "payload leaks {secret:?}: {text}");
     }
     let _ = fs::remove_dir_all(&root);
+    println!("end_to_end_payload_is_redacted_and_correct return=None");
 }

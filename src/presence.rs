@@ -56,11 +56,12 @@ pub fn fmt_duration(secs: f64) -> String {
 /// Parameters: s - raw field text.
 /// Returns: field text shortened to at most MAX_FIELD_LEN chars.
 pub fn clamp_field(s: String) -> String {
+    println!("clamp_field parameters s={s:?}");
     let mut result = s;
     if result.chars().count() > MAX_FIELD_LEN {
         result = result.chars().take(MAX_FIELD_LEN).collect();
     }
-    println!("clamp_field return_len={}", result.chars().count());
+    println!("clamp_field return={result:?}");
     result
 }
 
@@ -96,30 +97,43 @@ pub fn build_activity(stats: &Stats, now: i64) -> Value {
 /// Parameters: pid - process id; activity - activity JSON; nonce - unique nonce string.
 /// Returns: full IPC payload ready to send as an opcode-1 frame.
 pub fn build_set_activity(pid: u32, activity: &Value, nonce: &str) -> Value {
-    println!("build_set_activity parameters pid={pid} nonce={nonce}");
-    json!({
+    println!("build_set_activity parameters pid={pid} activity={activity} nonce={nonce}");
+    let payload = json!({
         "cmd": "SET_ACTIVITY",
         "args": { "pid": pid, "activity": activity },
         "nonce": nonce
-    })
+    });
+    println!("build_set_activity return={payload}");
+    payload
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Verify compact token and runtime formatting.
+    ///
+    /// Parameters: none.
+    /// Returns: None.
     #[test]
     fn formatting() {
+        println!("formatting parameters=none");
         assert_eq!(fmt_tokens(999), "999");
         assert_eq!(fmt_tokens(1500), "1.5k");
         assert_eq!(fmt_tokens(2_340_000), "2.34M");
         assert_eq!(fmt_duration(30.0), "30s");
         assert_eq!(fmt_duration(3000.0), "50m");
         assert_eq!(fmt_duration(11_100.0), "3h05m");
+        println!("formatting return=None");
     }
 
+    /// Verify payload values and redaction.
+    ///
+    /// Parameters: none.
+    /// Returns: None.
     #[test]
     fn activity_is_redacted() {
+        println!("activity_is_redacted parameters=none");
         let stats = Stats {
             tokens_24h: 1500,
             runtime_24h_secs: 3000.0,
@@ -139,11 +153,18 @@ mod tests {
         assert_eq!(activity["timestamps"]["start"], now - 3000);
         assert!(activity["details"].as_str().unwrap().chars().count() <= MAX_FIELD_LEN);
         assert!(activity["state"].as_str().unwrap().chars().count() <= MAX_FIELD_LEN);
+        println!("activity_is_redacted return=None");
     }
 
+    /// Verify the Discord text field limit.
+    ///
+    /// Parameters: none.
+    /// Returns: None.
     #[test]
     fn clamp_truncates_long_fields() {
+        println!("clamp_truncates_long_fields parameters=none");
         let long = "x".repeat(500);
         assert_eq!(clamp_field(long).chars().count(), MAX_FIELD_LEN);
+        println!("clamp_truncates_long_fields return=None");
     }
 }
