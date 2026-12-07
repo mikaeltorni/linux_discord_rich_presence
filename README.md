@@ -21,7 +21,7 @@ Favorite: GPT-6.2 Sol (high)
 | Runtime | Coverage clipped to the trailing 24 hours from `daily_agent_runtime.json`, with daily totals as a fallback. |
 | Favorite | Most common model among recent agents in `model_status_bar.json`, followed by the most common recorded effort for that model when available. |
 
-Discord controls wrapping and truncation in its profile and compact views. The profile text contains aggregate figures and the favorite model with its reasoning effort. Project and repository names and paths, agent identities and kinds, star data, and credentials stay private.
+The running count has its own field so it stays visible in the compact card. Discord condenses the remaining rows into its second text field in compact views. Hover over the summary in the desktop app to see the line breaks and full model name with reasoning effort. Project and repository names and paths, agent identities and kinds, star data, and credentials stay private.
 
 ## Repository dependency: ACC (agent_command_center)
 
