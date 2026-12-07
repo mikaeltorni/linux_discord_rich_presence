@@ -4,7 +4,7 @@ This repository is part of [Mt_stack](https://github.com/mikaeltorni/mt_stack), 
 
 Linux Discord Rich Presence is a Linux-only Rust daemon that reads Agent Command Center (ACC) tracker state and publishes activity to Discord through its local IPC socket. [Agent Command Center](https://github.com/mikaeltorni/agent_command_center)
 
-The activity text is sent in this order:
+While agents are running, the activity text is sent in this order:
 
 ```text
 Agents running: 3
@@ -16,7 +16,7 @@ Favorite: GPT-6.2 Sol (high)
 
 | Field | ACC data |
 | --- | --- |
-| Agents running | Count of agents with `run_active` or `active_turn` in `agent_status_snapshot.json`. |
+| Agents running | Count of agents with `run_active` or `active_turn` in `agent_status_snapshot.json`. The status-bar total is a fallback when this snapshot is unavailable. |
 | Commits and tokens | Calendar-day totals from `daily_activity.json` and `daily_token_usage.json` for the UTC days that intersect the trailing 24 hours. |
 | Runtime | Coverage clipped to the trailing 24 hours from `daily_agent_runtime.json`, with daily totals as a fallback. |
 | Favorite | Most common model among recent agents in `model_status_bar.json`, followed by the most common recorded effort for that model when available. |
@@ -60,9 +60,9 @@ linux-discord-rich-presence setup "$discord_app_id" --test
 unset discord_app_id
 ```
 
-`setup CLIENT_ID` validates the 17–20 digit ID and atomically saves it with mode `0600` under `${XDG_CONFIG_HOME:-$HOME/.config}/linux-discord-rich-presence/client_id`. It enables and starts the systemd user service and enables lingering so the user manager runs from boot and stays up after logout. Systemd restarts the daemon after an unexpected exit. The daemon waits for Discord and reconnects when the socket closes.
+`setup CLIENT_ID` validates the 17–20 digit ID and atomically saves it with mode `0600` under `${XDG_CONFIG_HOME:-$HOME/.config}/linux-discord-rich-presence/client_id`. It enables and starts the systemd user service and enables lingering so the user manager runs from boot and stays up after logout. Systemd restarts the daemon after an unexpected exit. The daemon waits for Discord and reconnects when the socket closes. It clears the activity on the next refresh after the last agent stops and publishes it again when an agent starts.
 
-Add `--test` for a one-shot update that checks Discord's acknowledgment. If Discord is closed or rejects the update, the test exits with an error and the saved service configuration remains available. Check the service and retry with `--once` when Discord is running.
+Add `--test` for a one-shot update that checks Discord's acknowledgment. Both `setup CLIENT_ID --test` and `--once` request an activity clear when zero agents are running. If Discord is closed or rejects the update, the test exits with an error and the saved service configuration remains available. Check the service and retry with `--once` when Discord is running.
 
 ```bash
 systemctl --user status linux-discord-rich-presence.service
@@ -79,7 +79,7 @@ To stop automatic publishing, run `bash install.sh --uninstall startup`. Lingeri
 ```bash
 linux-discord-rich-presence                 # run in the foreground
 linux-discord-rich-presence --once          # require one acknowledged update
-linux-discord-rich-presence --dry-run       # preview the JSON without connecting
+linux-discord-rich-presence --dry-run       # preview the JSON (activity: null when idle)
 linux-discord-rich-presence --state-dir DIR # override the ACC tracker directory
 linux-discord-rich-presence --socket PATH   # use a specific Discord IPC socket
 linux-discord-rich-presence --interval 30   # set refresh seconds (default 15)
