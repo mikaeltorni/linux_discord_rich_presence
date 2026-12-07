@@ -2,11 +2,11 @@
 
 This repository owns the `linux-discord-rich-presence` Rust daemon and its
 installer integration. Keep the redacted presence implementation in this repo
-rather than in `agent_command_center` or `linux_configuration_setup`.
+rather than in `linux_agent_command_center` or `linux_configuration_setup`.
 
 - All programs here are Rust (the mt_stack language policy); Bash is only
   installer glue and tests for the shared installer framework.
-- The addon depends on ACC (`agent_command_center`): read-only access to the
+- The addon depends on ACC (`linux_agent_command_center`): read-only access to the
   ACC tracker state dir (`ACC_TRACKER_STATE_DIR` or
   `~/.local/state/codex-agent-tracker`). The installer must detect that
   prerequisite before acting and may bootstrap only the `agent_tracker` base
