@@ -160,10 +160,10 @@ fn end_to_end_payload_is_redacted_and_correct() {
     let text = received;
     let payload: serde_json::Value = serde_json::from_str(&text).unwrap();
     let activity = &payload["args"]["activity"];
-    assert_eq!(activity["details"], "Agents running: 2\nCommits (24h): 5");
+    assert_eq!(activity["details"], "Agents running: 2");
     assert_eq!(
         activity["state"],
-        "Tokens (24h): 1.5k\nRuntime (24h): 50m\nFavorite: GPT-6.2 Sol (high)"
+        "Commits (24h): 5\nTokens (24h): 1.5k\nRuntime (24h): 50m\nFavorite: GPT-6.2 Sol (high)"
     );
     // Confidential values from the fixture must never appear.
     for secret in [

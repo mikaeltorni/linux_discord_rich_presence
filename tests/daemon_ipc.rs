@@ -45,10 +45,7 @@ fn acknowledge(mut stream: UnixStream, updates: usize) -> io::Result<usize> {
         assert_eq!(op, OP_FRAME);
         let request: Value = serde_json::from_str(&body)?;
         assert_eq!(request["cmd"], "SET_ACTIVITY");
-        assert_eq!(
-            request["args"]["activity"]["details"],
-            "Agents running: 0\nCommits (24h): 0"
-        );
+        assert_eq!(request["args"]["activity"]["details"], "Agents running: 0");
         let ack = json!({"cmd":"SET_ACTIVITY","evt":null,"nonce":request["nonce"]});
         write_frame(&mut stream, OP_FRAME, &ack.to_string())?;
     }
