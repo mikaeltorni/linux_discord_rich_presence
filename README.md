@@ -2,29 +2,26 @@
 
 This repository is part of [Mt_stack](https://github.com/mikaeltorni/mt_stack), a collection of independent Linux setup projects.
 
-Linux Discord Rich Presence is a Linux-only Rust daemon that publishes a **redacted** Discord rich presence built from [Agent Command Center](https://github.com/mikaeltorni/agent_command_center) (ACC) tracker state. It shows aggregate 24-hour activity — nothing that identifies your projects, agents or models.
+Linux Discord Rich Presence is a Linux-only Rust daemon that reads Agent Command Center (ACC) tracker state and publishes activity to Discord through its local IPC socket. [Agent Command Center](https://github.com/mikaeltorni/agent_command_center)
 
-The presence shows exactly:
+The activity text is sent in this order:
 
-| Field | Source (ACC state) | Published as |
-| --- | --- | --- |
-| Tokens in the past 24 hours | `daily_token_usage.json` (per-day totals, windowed) | `tokens/24h: 726.27M` |
-| Agent runtime in the past 24 hours | `daily_agent_runtime.json` (`coverage` intervals clipped to the window) | `runtime/24h: 8h25m` |
-| Commits in the past 24 hours | `daily_activity.json` → `daily.commits` only | `commits/24h: 648` |
-| Agents running right now | `agent_status_snapshot.json` (count of `run_active`/`active_turn`) | `agents running: 3` |
-| Favorite model | `state.json` agent `model_name` usage in the window | `favorite model: hidden` |
+```text
+Agents running: 3
+Commits (24h): 318
+Tokens (24h): 355.63M
+Runtime (24h): 15h46m
+Favorite: GPT-6.2 Sol (high)
+```
 
-## Privacy / redaction contract
+| Field | ACC data |
+| --- | --- |
+| Agents running | Count of agents with `run_active` or `active_turn` in `agent_status_snapshot.json`. |
+| Commits and tokens | Calendar-day totals from `daily_activity.json` and `daily_token_usage.json` for the UTC days that intersect the trailing 24 hours. |
+| Runtime | Coverage clipped to the trailing 24 hours from `daily_agent_runtime.json`, with daily totals as a fallback. |
+| Favorite | Most common model among recent agents in `model_status_bar.json`, followed by the most common recorded effort for that model when available. |
 
-The published Discord activity never contains:
-
-- repository or project names or paths (the per-project maps in ACC state are never read),
-- agent types or harness kinds (only a bare count of running agents),
-- model names (the favorite model is computed internally and published as the fixed label `hidden`),
-- star/star-actor data (the `stars` counters in `daily_activity.json` are never read),
-- tokens, secrets or any other credential material.
-
-The integration test `tests/presence_pipeline.rs` feeds fixture state containing secret model names, project paths, actor names and harness kinds through a mock Discord IPC socket and asserts none of them appear in the emitted `SET_ACTIVITY` payload.
+Discord controls wrapping and truncation in its profile and compact views. The profile text contains aggregate figures and the favorite model with its reasoning effort. Project and repository names and paths, agent identities and kinds, star data, and credentials stay private.
 
 ## Repository dependency: ACC (agent_command_center)
 
@@ -39,6 +36,7 @@ On a clean machine, install ACC first, then this repository. The same dependency
 ## Installation
 
 ```bash
+bash install.sh --help              # show installer usage
 bash install.sh --list-components   # inspect components (side-effect free)
 bash install.sh --default           # core + default-on components (startup enabled)
 bash install.sh --select startup    # core + only the startup component
@@ -49,40 +47,48 @@ bash install.sh --uninstall startup
 bash install.sh --export-selection  # resolved selection JSON (side-effect free)
 ```
 
-The core builds the Rust binary (`cargo build --release`), installs it to `~/.local/bin/linux-discord-rich-presence`, and installs the systemd user unit `~/.config/systemd/user/linux-discord-rich-presence.service`. The **default-on `startup` component** runs `systemctl --user enable --now linux-discord-rich-presence.service`, so the presence daemon starts at login — this is the default answer ("yes") to "start on system startup". `--uninstall startup` disables it again. The installer is sudo-free in user mode; when invoked under sudo it re-execs as the target desktop user.
+Run `bash install.sh` for the component menu in a terminal or the default selection in unattended mode. The installer builds the Rust binary, installs it to `~/.local/bin/linux-discord-rich-presence`, and installs the systemd user unit. The default `startup` component enables and starts the service. Run the installer and setup as your desktop user. The installer also supports being called by the parent installer under sudo and re-executes as the target desktop user.
 
-### Discord application
+### Set up Discord and test
 
-Create an application at <https://discord.com/developers/applications> (about one minute, no server or hosting involved — the id is just an identifier), add a Rich Presence asset named `logo`, then run the one-command setup:
+In the Discord Developer Portal, create an application and copy its Application ID. Upload a Rich Presence image with the asset key `logo` to replace the default app image. Open Discord desktop and enable **Share your activity** in its Activity Privacy settings. [Discord Developer Portal](https://discord.com/developers/applications)
 
 ```bash
-linux-discord-rich-presence setup <CLIENT_ID> --test
+read -r -s -p 'Discord Application ID: ' discord_app_id
+printf '\n'
+linux-discord-rich-presence setup "$discord_app_id" --test
+unset discord_app_id
 ```
 
-`setup` validates the id (17–20 digits), saves it to `~/.config/linux-discord-rich-presence/client_id` with mode `0600` (directory `0700`), prints only a masked form (`…5678`), and with `--test` immediately sends one presence update so you see any Discord error (e.g. `Invalid Client ID`). The id is **never written into the repository** — the repo's `.gitignore` lists `client_id` and `tests/no_secrets_in_repo.rs` fails if any 15+ digit secret is ever committed. The running daemon picks the saved id up on its next 15-second cycle; no restart needed. You can also pass the id per-run via `--client-id` or `DISCORD_RICH_PRESENCE_CLIENT_ID` without saving it.
+`setup CLIENT_ID` validates the 17–20 digit ID and atomically saves it with mode `0600` under `${XDG_CONFIG_HOME:-$HOME/.config}/linux-discord-rich-presence/client_id`. It enables and starts the systemd user service and enables lingering so the user manager runs from boot and stays up after logout. Systemd restarts the daemon after an unexpected exit. The daemon waits for Discord and reconnects when the socket closes.
 
-Without a client id the daemon stays alive and waits, logging what is missing.
+Add `--test` for a one-shot update that checks Discord's acknowledgment. If Discord is closed or rejects the update, the test exits with an error and the saved service configuration remains available. Check the service and retry with `--once` when Discord is running.
 
-## Troubleshooting "presence did not show up"
+```bash
+systemctl --user status linux-discord-rich-presence.service
+loginctl show-user "$(id -un)" -p Linger
+journalctl --user -u linux-discord-rich-presence.service -n 40
+```
 
-1. **Client id missing** — the daemon only connects when a client id is configured (`--client-id`, `DISCORD_RICH_PRESENCE_CLIENT_ID`, or `~/.config/linux-discord-rich-presence/client_id`). Run `linux-discord-rich-presence --once` and read the error: `no Discord client id configured` means exactly that. Discord closes the IPC connection with `{"code":4000,"message":"Invalid Client ID"}` when the id is wrong — the daemon surfaces that message. If `~/.config/linux-discord-rich-presence/client_id` was accidentally created as a directory, `setup` says so and names the fix (`rmdir` it, then re-run `setup`); never create that path by hand — `setup` creates the file itself.
-2. **Asset missing** — upload a rich-presence asset named `logo` in the Discord application's Rich Presence settings; otherwise Discord rejects the activity with an asset error (surfaced the same way).
-3. **Discord setting** — in Discord, User Settings → Activity Privacy → "Share your activity" must be on.
-4. **Discord running** — the socket `discord-ipc-0..9` must exist under `$XDG_RUNTIME_DIR` (including `snap.*` subdirectories) or `/tmp`; start Discord first.
-5. **Service state** — `systemctl --user is-active linux-discord-rich-presence.service` should be `active`; `systemctl --user restart linux-discord-rich-presence.service` after changing the binary or config.
+If `client_id` is a directory, setup reports the path. Remove the empty directory with `rmdir` and rerun setup. If setup reports a missing service, run `bash install.sh --default` first. If your system rejects enabling linger, the service is still enabled for login and setup reports the boot configuration error.
+
+To stop automatic publishing, run `bash install.sh --uninstall startup`. Lingering is a user-wide systemd setting that can also support other services.
 
 ## Daemon usage
 
 ```bash
-linux-discord-rich-presence                 # daemon: update every 15s, reconnect as needed
-linux-discord-rich-presence --once          # send one update and exit
-linux-discord-rich-presence --dry-run       # print the redacted payload, no connection
-linux-discord-rich-presence --state-dir DIR # override ACC state dir
-linux-discord-rich-presence --socket PATH   # override IPC socket
-linux-discord-rich-presence --interval 30   # update interval in seconds
+linux-discord-rich-presence                 # run in the foreground
+linux-discord-rich-presence --once          # require one acknowledged update
+linux-discord-rich-presence --dry-run       # preview the JSON without connecting
+linux-discord-rich-presence --state-dir DIR # override the ACC tracker directory
+linux-discord-rich-presence --socket PATH   # use a specific Discord IPC socket
+linux-discord-rich-presence --interval 30   # set refresh seconds (default 15)
+linux-discord-rich-presence --client-id ID  # override the ID for this invocation
+linux-discord-rich-presence --help          # also -h
+linux-discord-rich-presence --version       # also -V
 ```
 
-The IPC socket is auto-discovered as `discord-ipc-0..9` under `$XDG_RUNTIME_DIR`, its `snap.*` subdirectories (snap Discord uses `$XDG_RUNTIME_DIR/snap.discord/`), and `/tmp`; when `XDG_RUNTIME_DIR` is unset (systemd user units) it falls back to `/run/user/<uid>`. The `timestamps.start` field is set to `now - runtime/24h`, so Discord's elapsed timer mirrors the 24h agent runtime.
+The daemon resolves the ID from `--client-id`, `DISCORD_RICH_PRESENCE_CLIENT_ID`, then the setup file. The ACC directory defaults to `$ACC_TRACKER_STATE_DIR`, then `$XDG_STATE_HOME/codex-agent-tracker`, then `~/.local/state/codex-agent-tracker`. Socket discovery checks `discord-ipc-0..9` under `$XDG_RUNTIME_DIR` (or `/run/user/<uid>`), its `snap.*` subdirectories, and `/tmp`. The timer starts at the current time minus the aggregate runtime when each update is sent.
 
 ## Development
 
@@ -95,7 +101,7 @@ All programs in this stack are written in Rust unless otherwise mentioned (see t
 
 ## Status
 
-This repository is currently local and unpublished; it is not yet in the mt_stack active registry (`repositories.json` requires a verified public GitHub id and default branch). See `MIGRATION.md` in mt_stack for the pending-candidate note.
+See `MIGRATION.md` in mt_stack for the registry status of this project.
 
 ## License
 
