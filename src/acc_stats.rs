@@ -188,31 +188,30 @@ fn read_commits(state_dir: &Path, now: i64) -> u64 {
     )
 }
 
-/// Number of agents currently running, counted from the status snapshot
-/// (run_active or active_turn). Agent kinds, projects and keys are never read
-/// into the count. Falls back to the status-bar totals.
+/// Count running agents from the ACC snapshot, including an explicit zero.
+/// When the primary snapshot is unavailable, fall back to the status-bar count.
 ///
 /// Parameters: state_dir - ACC tracker state directory.
-/// Returns: count of running agents.
+/// Returns: count of running agents, or zero when neither source has a count.
 fn read_agents_running(state_dir: &Path) -> u64 {
     println!("read_agents_running parameters state_dir={state_dir:?}");
     let snapshot = read_json(&state_dir.join("agent_status_snapshot.json"));
-    if let Some(by_note) = snapshot.as_ref().and_then(|v| v.get("by_note_id")).and_then(|b| b.as_object()) {
-        let mut count = 0u64;
-        for agent in by_note.values() {
-            let running = agent.get("run_active").and_then(|v| v.as_bool()).unwrap_or(false)
-                || agent.get("active_turn").and_then(|v| v.as_bool()).unwrap_or(false);
-            if running {
-                count += 1;
-            }
-        }
-        if count > 0 {
-            return count;
-        }
-    }
-    read_json(&state_dir.join("model_status_bar.json"))
-        .and_then(|v| v.get("total_running").and_then(|t| t.as_u64()))
-        .unwrap_or(0)
+    let by_note = snapshot.as_ref().and_then(|value| value["by_note_id"].as_object());
+    let count = if let Some(by_note) = by_note {
+        by_note
+            .values()
+            .filter(|agent| {
+                agent["run_active"].as_bool().unwrap_or(false)
+                    || agent["active_turn"].as_bool().unwrap_or(false)
+            })
+            .count() as u64
+    } else {
+        read_json(&state_dir.join("model_status_bar.json"))
+            .and_then(|value| value["total_running"].as_u64())
+            .unwrap_or(0)
+    };
+    println!("read_agents_running return={count}");
+    count
 }
 
 /// Select the most common model among agents active in the trailing window.

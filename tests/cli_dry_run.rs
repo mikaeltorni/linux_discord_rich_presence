@@ -25,15 +25,34 @@ fn dry_run_prints_redacted_payload_and_makes_no_connections() {
     });
     fs::write(state_dir.join("state.json"), state.to_string()).unwrap();
 
+    let status_path = state_dir.join("agent_status_snapshot.json");
+    fs::write(&status_path, r#"{"by_note_id":{"a":{"run_active":true}}}"#).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"))
         .args(["--state-dir", state_dir.to_str().unwrap(), "--dry-run"])
         .output()
         .unwrap();
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("Tokens (24h): 42.0k"), "stdout: {stdout}");
     assert!(stdout.contains("Favorite: Unavailable"), "stdout: {stdout}");
-    assert!(!stdout.contains("Secret Model Y"), "stdout leaks model name: {stdout}");
+    assert!(
+        !stdout.contains("Secret Model Y"),
+        "stdout leaks model name: {stdout}"
+    );
+
+    fs::write(status_path, r#"{"by_note_id":{}}"#).unwrap();
+    let idle = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"))
+        .args(["--state-dir", state_dir.to_str().unwrap(), "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(idle.status.success());
+    let stdout = String::from_utf8_lossy(&idle.stdout);
+    assert!(stdout.contains(r#""activity": null"#), "stdout: {stdout}");
+    assert!(!stdout.contains("Agents running: 0"), "stdout: {stdout}");
 
     let bad = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"))
         .args(["--bogus-flag"])

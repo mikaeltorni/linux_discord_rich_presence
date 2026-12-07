@@ -185,7 +185,7 @@ fn build_payload(args: &Args, now: i64) -> serde_json::Value {
     presence::build_set_activity(std::process::id(), &activity, &format!("ldrp-{now}"))
 }
 
-/// Send one presence update over IPC (used by --once and setup --test).
+/// Publish or clear presence over IPC for --once and setup --test.
 ///
 /// Parameters: args - parsed CLI arguments (client id may come from config).
 /// Returns: process exit code (0 on success).
@@ -212,7 +212,10 @@ fn run_single(args: &Args) -> i32 {
         }
     };
     match ipc::run_once(&args.state_dir, &socket, &client_id, now) {
-        Ok(_) => {
+        Ok(payload) => {
+            if payload["args"]["activity"].is_null() {
+                println!("No agents running. Discord presence cleared.");
+            }
             println!("run_single return=0 (update sent)");
             0
         }

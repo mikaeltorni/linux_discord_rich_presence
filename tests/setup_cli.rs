@@ -2,10 +2,14 @@
 //! user config with mode 0600, output is masked, bad ids are rejected, and
 //! `--test` fails cleanly without a Discord socket.
 
+use linux_discord_rich_presence::ipc::{read_frame, write_frame, OP_FRAME, OP_HANDSHAKE};
+use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 /// Build a command for the compiled binary.
 ///
@@ -229,4 +233,83 @@ fn setup_reports_partial_startup_failure() {
     }
     fs::remove_dir_all(&root).unwrap();
     println!("setup_reports_partial_startup_failure return=None");
+}
+
+/// Verify an idle setup test and one-shot update send a clear without showing a card.
+///
+/// Parameters: none.
+/// Returns: None.
+#[test]
+fn setup_test_and_once_clear_presence_when_idle() {
+    println!("setup_test_and_once_clear_presence_when_idle parameters=none");
+    let root = std::env::temp_dir().join(format!("ldrp-setup-idle-{}", std::process::id()));
+    let runtime = root.join("runtime");
+    fs::create_dir_all(&runtime).unwrap();
+    let socket = runtime.join("discord-ipc-0");
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+
+    let server = std::thread::spawn(move || {
+        let mut updates = Vec::new();
+        for _ in 0..2 {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("mock Discord accept failed: {error}"),
+                }
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            assert_eq!(read_frame(&mut stream).unwrap().0, OP_HANDSHAKE);
+            write_frame(&mut stream, OP_FRAME, r#"{"cmd":"DISPATCH","evt":"READY"}"#).unwrap();
+            let (opcode, body) = read_frame(&mut stream).unwrap();
+            assert_eq!(opcode, OP_FRAME);
+            let update: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(update["cmd"], "SET_ACTIVITY");
+            updates.push(update["args"].get("activity").unwrap().clone());
+            let ack = json!({"cmd":"SET_ACTIVITY","evt":null,"nonce":update["nonce"],"data":null});
+            write_frame(&mut stream, OP_FRAME, &ack.to_string()).unwrap();
+        }
+        updates
+    });
+
+    let config = root.join("config");
+    let id = "123456789012345678";
+    let setup = isolated_setup(&root)
+        .env("ACC_TRACKER_STATE_DIR", &root)
+        .args(["setup", id, "--test"])
+        .output()
+        .unwrap();
+    let once = bin()
+        .env("XDG_CONFIG_HOME", config)
+        .env_remove("DISCORD_RICH_PRESENCE_CLIENT_ID")
+        .args(["--once", "--state-dir"])
+        .arg(&root)
+        .arg("--socket")
+        .arg(&socket)
+        .output()
+        .unwrap();
+    let updates = server.join().unwrap();
+    fs::remove_dir_all(&root).unwrap();
+
+    assert!(
+        setup.status.success(),
+        "setup stderr: {}",
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    assert!(
+        once.status.success(),
+        "--once stderr: {}",
+        String::from_utf8_lossy(&once.stderr)
+    );
+    assert_eq!(updates, vec![Value::Null, Value::Null]);
+    println!("setup_test_and_once_clear_presence_when_idle return=None");
 }
