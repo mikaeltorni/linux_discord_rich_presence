@@ -21,6 +21,9 @@ pub const OP_HANDSHAKE: u32 = 0;
 pub const OP_FRAME: u32 = 1;
 /// IPC opcode for connection close frames.
 pub const OP_CLOSE: u32 = 2;
+const OP_PING: u32 = 3;
+const OP_PONG: u32 = 4;
+const MAX_FRAME_LEN: usize = 1024 * 1024;
 
 /// Inspect a server frame, returning Err when Discord closed the connection
 /// (opcode 2) or reported an ERROR event, with the server's code/message.
@@ -28,7 +31,7 @@ pub const OP_CLOSE: u32 = 2;
 /// Parameters: op - frame opcode; body - frame JSON text.
 /// Returns: Ok(()) for normal frames, Err with the server reason otherwise.
 pub fn check_server_frame(op: u32, body: &str) -> std::io::Result<()> {
-    println!("check_server_frame parameters op={op} body={body}");
+    println!("check_server_frame parameters op={op} body_len={}", body.len());
     if op == OP_CLOSE {
         return Err(std::io::Error::new(
             std::io::ErrorKind::ConnectionAborted,
@@ -47,6 +50,7 @@ pub fn check_server_frame(op: u32, body: &str) -> std::io::Result<()> {
             ));
         }
     }
+    println!("check_server_frame return=Ok(())");
     Ok(())
 }
 
@@ -128,10 +132,17 @@ pub fn write_frame(stream: &mut UnixStream, op: u32, payload: &str) -> std::io::
 /// Parameters: stream - connected socket.
 /// Returns: io::Result of (opcode, JSON payload text).
 pub fn read_frame(stream: &mut UnixStream) -> std::io::Result<(u32, String)> {
+    println!("read_frame parameters stream={stream:?}");
     let mut header = [0u8; 8];
     stream.read_exact(&mut header)?;
     let op = u32::from_le_bytes(header[0..4].try_into().unwrap_or([0; 4]));
     let len = u32::from_le_bytes(header[4..8].try_into().unwrap_or([0; 4])) as usize;
+    if len > MAX_FRAME_LEN {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Discord IPC frame exceeds 1 MiB",
+        ));
+    }
     let mut buf = vec![0u8; len];
     stream.read_exact(&mut buf)?;
     let text = String::from_utf8_lossy(&buf).into_owned();
@@ -144,22 +155,46 @@ pub fn read_frame(stream: &mut UnixStream) -> std::io::Result<(u32, String)> {
 /// Parameters: socket - IPC socket path; client_id - Discord application id.
 /// Returns: io::Result of the handshaken stream (READY received).
 pub fn connect_and_handshake(socket: &Path, client_id: &str) -> std::io::Result<UnixStream> {
-    println!("connect_and_handshake parameters socket={socket:?} client_id={client_id}");
+    println!("connect_and_handshake parameters socket={socket:?} client_id=[redacted]");
     let mut stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     let hello = json!({ "v": 1, "client_id": client_id }).to_string();
     write_frame(&mut stream, OP_HANDSHAKE, &hello)?;
-    let (op, body) = read_frame(&mut stream)?;
-    println!("connect_and_handshake response op={op} body={body}");
-    check_server_frame(op, &body)?;
-    if op != OP_FRAME {
+    let (op, body) = read_response(&mut stream, "Discord handshake")?;
+    check_server_frame(op, &body).map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            error.to_string().replace(client_id, "[redacted]"),
+        )
+    })?;
+    let ready = serde_json::from_str::<Value>(&body)
+        .is_ok_and(|frame| frame["evt"] == "READY");
+    if op != OP_FRAME || !ready {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("unexpected handshake opcode {op}: {body}"),
+            "Discord handshake did not return READY",
         ));
     }
+    println!("connect_and_handshake return={stream:?}");
     Ok(stream)
+}
+
+/// Read the next response and answer any IPC ping that arrives first.
+///
+/// Parameters: stream - Discord connection; phase - operation name for I/O errors.
+/// Returns: the next non-ping frame or an I/O error.
+fn read_response(stream: &mut UnixStream, phase: &str) -> std::io::Result<(u32, String)> {
+    println!("read_response parameters stream={stream:?} phase={phase}");
+    loop {
+        let frame = read_frame(stream)
+            .map_err(|error| std::io::Error::new(error.kind(), format!("{phase}: {error}")))?;
+        if frame.0 != OP_PING {
+            println!("read_response return opcode={} body_len={}", frame.0, frame.1.len());
+            return Ok(frame);
+        }
+        write_frame(stream, OP_PONG, &frame.1)?;
+    }
 }
 
 /// Send one SET_ACTIVITY command frame.
@@ -171,23 +206,44 @@ pub fn send_activity(stream: &mut UnixStream, payload: &Value) -> std::io::Resul
     write_frame(stream, OP_FRAME, &payload.to_string())
 }
 
-/// Connect, handshake, compute stats, send one redacted SET_ACTIVITY frame.
+/// Publish fresh ACC stats over an open Discord connection.
 ///
-/// Parameters: state_dir - ACC tracker state dir; socket - IPC socket path;
-/// client_id - Discord application id; now - current epoch seconds.
-/// Returns: Ok(sent payload) on success, Err(message) otherwise.
-pub fn run_once(state_dir: &Path, socket: &Path, client_id: &str, now: i64) -> Result<Value, String> {
-    println!("run_once parameters state_dir={state_dir:?} socket={socket:?} now={now}");
+/// Parameters: stream - handshaken connection; state_dir - ACC state; now - epoch seconds.
+/// Returns: sent SET_ACTIVITY payload after Discord acknowledges it, or an error.
+pub fn publish_activity(
+    stream: &mut UnixStream,
+    state_dir: &Path,
+    now: i64,
+) -> Result<Value, String> {
+    println!("publish_activity parameters stream={stream:?} state_dir={state_dir:?} now={now}");
     let stats = acc_stats::load_stats(state_dir, now);
     let activity = presence::build_activity(&stats, now);
-    let payload = presence::build_set_activity(std::process::id(), &activity, &format!("ldrp-{now}"));
-    let mut stream = connect_and_handshake(socket, client_id).map_err(|e| e.to_string())?;
-    send_activity(&mut stream, &payload).map_err(|e| e.to_string())?;
-    // Read the ack and surface any close/error frame from Discord.
-    let (op, body) = read_frame(&mut stream).map_err(|e| e.to_string())?;
-    println!("run_once ack op={op} body={body}");
-    check_server_frame(op, &body).map_err(|e| e.to_string())?;
-    println!("run_once return=Ok(payload)");
+    let nonce = format!("ldrp-{now}");
+    let payload = presence::build_set_activity(std::process::id(), &activity, &nonce);
+    send_activity(stream, &payload).map_err(|error| error.to_string())?;
+    let (op, body) = read_response(stream, "Discord activity acknowledgment")
+        .map_err(|error| error.to_string())?;
+    check_server_frame(op, &body).map_err(|error| error.to_string())?;
+    let ack: Value = serde_json::from_str(&body)
+        .map_err(|error| format!("invalid Discord activity acknowledgment: {error}"))?;
+    if op != OP_FRAME || ack["cmd"] != "SET_ACTIVITY" || ack["nonce"] != nonce {
+        return Err("unexpected Discord activity acknowledgment".to_owned());
+    }
+    println!("publish_activity return={payload}");
+    Ok(payload)
+}
+
+/// Connect, handshake, and send one Discord update.
+///
+/// Parameters: state_dir - ACC tracker state directory; socket - IPC socket;
+/// client_id - Discord application id; now - current epoch seconds.
+/// Returns: sent SET_ACTIVITY payload after Discord acknowledges it, or an error.
+pub fn run_once(state_dir: &Path, socket: &Path, client_id: &str, now: i64) -> Result<Value, String> {
+    println!("run_once parameters state_dir={state_dir:?} socket={socket:?} client_id=[redacted] now={now}");
+    let mut stream = connect_and_handshake(socket, client_id).map_err(|error| error.to_string())?;
+    let payload = publish_activity(&mut stream, state_dir, now)
+        .map_err(|error| error.replace(client_id, "[redacted]"))?;
+    println!("run_once return={payload}");
     Ok(payload)
 }
 
@@ -263,8 +319,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Verify a handshake, ping response and acknowledged activity update.
+    ///
+    /// Parameters: none.
+    /// Returns: None.
     #[test]
     fn frame_roundtrip_over_unix_socket() {
+        println!("frame_roundtrip_over_unix_socket parameters=none");
         let dir = std::env::temp_dir().join(format!("ldrp-ipc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -278,7 +339,11 @@ mod tests {
             write_frame(&mut stream, OP_FRAME, r#"{"cmd":"DISPATCH","evt":"READY","data":{}}"#).unwrap();
             let (op2, payload) = read_frame(&mut stream).unwrap();
             assert_eq!(op2, OP_FRAME);
-            write_frame(&mut stream, OP_FRAME, r#"{"cmd":"SET_ACTIVITY","evt":null,"data":{}}"#).unwrap();
+            write_frame(&mut stream, OP_PING, r#"{"ping":true}"#).unwrap();
+            assert_eq!(read_frame(&mut stream).unwrap(), (OP_PONG, r#"{"ping":true}"#.to_owned()));
+            let request: Value = serde_json::from_str(&payload).unwrap();
+            let reply = json!({"cmd":"SET_ACTIVITY","evt":null,"nonce":request["nonce"]});
+            write_frame(&mut stream, OP_FRAME, &reply.to_string()).unwrap();
             payload
         });
         let state = dir.join("state");
@@ -288,5 +353,6 @@ mod tests {
         assert_eq!(payload.to_string(), received);
         assert!(payload.to_string().contains("SET_ACTIVITY"));
         let _ = std::fs::remove_dir_all(&dir);
+        println!("frame_roundtrip_over_unix_socket return=None");
     }
 }

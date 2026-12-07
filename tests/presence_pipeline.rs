@@ -124,7 +124,9 @@ fn mock_discord(socket: &Path, tx: mpsc::Sender<String>) -> thread::JoinHandle<(
         write_frame(&mut stream, OP_FRAME, r#"{"cmd":"DISPATCH","evt":"READY","data":{}}"#).unwrap();
         let (op, payload) = read_frame(&mut stream).unwrap();
         assert_eq!(op, OP_FRAME);
-        write_frame(&mut stream, OP_FRAME, r#"{"cmd":"SET_ACTIVITY","evt":null,"data":{}}"#).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        let reply = serde_json::json!({"cmd":"SET_ACTIVITY","evt":null,"nonce":request["nonce"]});
+        write_frame(&mut stream, OP_FRAME, &reply.to_string()).unwrap();
         tx.send(payload).unwrap();
         let _: Option<UnixStream> = None;
     });
