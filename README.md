@@ -2,7 +2,7 @@
 
 This repository is part of [Mt_stack](https://github.com/mikaeltorni/mt_stack), a collection of independent Linux setup projects.
 
-Linux Discord Rich Presence is a Linux-only Rust daemon that reads Agent Command Center (ACC) tracker state and publishes activity to Discord through its local IPC socket. [Agent Command Center](https://github.com/mikaeltorni/agent_command_center)
+Linux Discord Rich Presence is a Linux-only Rust daemon that reads Agent Command Center (ACC) tracker state and publishes activity to Discord through its local IPC socket. [Agent Command Center](https://github.com/mikaeltorni/linux_agent_command_center)
 
 While agents are running, the activity text is sent in this order:
 
@@ -28,10 +28,10 @@ The running count has its own field so it stays visible in the compact card. Dis
 This addon **depends on ACC** and inherits its data from the ACC tracker state directory (`~/.local/state/codex-agent-tracker`, overridable with `ACC_TRACKER_STATE_DIR`). The installer detects the actual prerequisite before acting:
 
 - If the ACC state dir exists (ACC installed), the dependent installs normally and reuses it.
-- If it is missing but a sibling `agent_command_center` checkout exists, the installer runs only the required base component through the owning installer (`bash ../agent_command_center/install.sh --select agent_tracker`), verifies the state dir afterwards, and then applies this addon.
+- If it is missing but a sibling `linux_agent_command_center` checkout exists, the installer runs only the required base component through the owning installer (`bash ../linux_agent_command_center/install.sh --select agent_tracker`), verifies the state dir afterwards, and then applies this addon.
 - If the base cannot be produced (no ACC checkout and no state), dependent actions stop with an error naming the prerequisite. Discovery, `--detect`, `--uninstall` and `--export-selection` never auto-install anything.
 
-On a clean machine, install ACC first, then this repository. The same dependency path applies to CLI, aggregate-menu and single-owner configuration actions.
+On a clean machine, install ACC first, then this repository. Set `AGENT_COMMAND_CENTER_DIR` to use an explicit ACC checkout. The same dependency path applies to CLI, aggregate-menu and single-owner configuration actions.
 
 ## Installation
 

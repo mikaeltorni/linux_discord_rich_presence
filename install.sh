@@ -4,7 +4,7 @@
 #
 # The core (ldrp_install_core) always runs: it verifies the ACC tracker state
 # prerequisite (bootstrapping only the agent_tracker base component through the
-# owning agent_command_center installer when a sibling checkout exists), builds
+# owning linux_agent_command_center installer when a sibling checkout exists), builds
 # the Rust daemon, installs the binary to ~/.local/bin, and installs the
 # systemd user unit. The default-on "startup" component then enables and starts
 # that unit so the presence is active from login.
