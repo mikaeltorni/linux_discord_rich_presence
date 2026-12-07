@@ -19,7 +19,7 @@ ldrp_state_dir() {
 
 # ldrp_require_acc - enforce the ACC prerequisite before any dependent action.
 # Reuses the installed ACC tracker state when present; when only a sibling
-# agent_command_center checkout exists, runs that owner's narrow agent_tracker
+# linux_agent_command_center checkout exists, runs that owner's narrow agent_tracker
 # component through its own installer, verifies the result, and only then
 # proceeds. Stops when the required base cannot be produced.
 # Parameters: none. Returns: 0 when the ACC state dir exists afterwards.
@@ -31,9 +31,12 @@ ldrp_require_acc() {
     printf 'ldrp_require_acc return=0 (reusing %s)\n' "$state_dir" >&2
     return 0
   fi
-  local acc_checkout="$SCRIPT_DIR/../agent_command_center"
+  local acc_checkout="${AGENT_COMMAND_CENTER_DIR:-$SCRIPT_DIR/../linux_agent_command_center}"
+  if [[ -z "${AGENT_COMMAND_CENTER_DIR:-}" && ! -f "$acc_checkout/install.sh" ]]; then
+    acc_checkout="$SCRIPT_DIR/../agent_command_center"
+  fi
   if [[ -f "$acc_checkout/install.sh" ]]; then
-    msg "ACC tracker state missing; installing the agent_tracker base component via agent_command_center"
+    msg "ACC tracker state missing; installing the agent_tracker base component via linux_agent_command_center"
     if ! bash "$acc_checkout/install.sh" --select agent_tracker; then
       printf 'ERROR: ACC base component agent_tracker failed; stopping dependent actions\n' >&2
       return 1
@@ -41,8 +44,8 @@ ldrp_require_acc() {
     state_dir="$(ldrp_state_dir)"
   fi
   if [[ ! -d "$state_dir" ]]; then
-    printf 'ERROR: ACC (agent_command_center) tracker state not found at %s\n' "$state_dir" >&2
-    printf '       Install agent_command_center first (its agent_tracker component), or set ACC_TRACKER_STATE_DIR.\n' >&2
+    printf 'ERROR: ACC (linux_agent_command_center) tracker state not found at %s\n' "$state_dir" >&2
+    printf '       Install linux_agent_command_center first (its agent_tracker component), or set ACC_TRACKER_STATE_DIR.\n' >&2
     return 1
   fi
   printf 'ldrp_require_acc return=0\n' >&2
