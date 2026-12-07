@@ -75,6 +75,29 @@ fn write_fixture_state(dir: &Path, now: i64) {
             rem % 60
         )
     };
+    let mut agents = Vec::new();
+    for (model, effort, offset) in [
+        ("GPT-6.2 Sol", "high", -60),
+        ("GPT-6.2 Sol", "high", -120),
+        ("GPT-6.2 Sol", "medium", -180),
+        ("Mistral Large 4", "medium", -30),
+        ("Mistral Large 4", "medium", -90),
+        ("Mistral Large 4", "medium", -90_000),
+        ("Mistral Large 4", "medium", 600),
+    ] {
+        agents.push(serde_json::json!({
+            "model": model,
+            "reasoning_effort": effort,
+            "last_activity_at": iso(now + offset),
+            "project": "secret_project",
+            "kind": "codex",
+        }));
+    }
+    fs::write(
+        dir.join("model_status_bar.json"),
+        serde_json::json!({ "providers": [{ "agents": agents }] }).to_string(),
+    )
+    .unwrap();
     fs::write(
         dir.join("state.json"),
         format!(
@@ -133,12 +156,13 @@ fn end_to_end_payload_is_redacted_and_correct() {
 
     assert_eq!(sent.to_string(), received, "server must receive exactly what was sent");
     let text = received;
-    // Aggregate values are present.
-    assert!(text.contains("tokens/24h: 1.5k"), "text: {text}");
-    assert!(text.contains("runtime/24h: 50m"), "text: {text}");
-    assert!(text.contains("commits/24h: 5"), "text: {text}");
-    assert!(text.contains("agents running: 2"), "text: {text}");
-    assert!(text.contains("favorite model: hidden"), "text: {text}");
+    let payload: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let activity = &payload["args"]["activity"];
+    assert_eq!(activity["details"], "Agents running: 2\nCommits (24h): 5");
+    assert_eq!(
+        activity["state"],
+        "Tokens (24h): 1.5k\nRuntime (24h): 50m\nFavorite: GPT-6.2 Sol (high)"
+    );
     // Confidential values from the fixture must never appear.
     for secret in [
         "Secret Model X",

@@ -8,12 +8,11 @@
 //! - `daily_activity.json` — commits per day (star data is deliberately never
 //!   read) and per-project maps (never read).
 //! - `agent_status_snapshot.json` — per-agent run/turn flags (only counted).
-//! - `model_status_bar.json` — fallback running/live totals.
-//! - `state.json` — per-agent model names, used only to derive the favorite
-//!   model internally; the name is never emitted.
+//! - `model_status_bar.json` — fallback running totals and recent model/effort pairs.
 
 use crate::date;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -32,8 +31,15 @@ pub struct Stats {
     pub commits_24h: u64,
     /// Number of agents currently running (no identity, no type).
     pub agents_running: u64,
-    /// Most-used model name inside the window; internal only, never emitted.
-    pub favorite_model: Option<String>,
+    /// Model seen on the most recent-window agents and its common effort.
+    pub favorite_model: Option<FavoriteModel>,
+}
+
+/// The most commonly used model and its most commonly observed effort.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FavoriteModel {
+    pub name: String,
+    pub effort: Option<String>,
 }
 
 /// Current Unix epoch seconds.
@@ -209,41 +215,80 @@ fn read_agents_running(state_dir: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// Most frequently used model name among agents active inside the window.
-/// The returned name stays internal; presence output redacts it.
+/// Select the most common model among agents active in the trailing window.
+/// Effort is counted only among agents using that model. Equal counts use
+/// the alphabetically last label so output is stable across snapshot order.
 ///
 /// Parameters: state_dir - ACC tracker state directory; now - epoch seconds.
-/// Returns: Some(model name) for the modal in-window model, else None.
-fn read_favorite_model(state_dir: &Path, now: i64) -> Option<String> {
+/// Returns: favorite model and its observed effort, when available.
+fn read_favorite_model(state_dir: &Path, now: i64) -> Option<FavoriteModel> {
     println!("read_favorite_model parameters state_dir={state_dir:?} now={now}");
-    let state = read_json(&state_dir.join("state.json"));
-    let agents = state.as_ref().and_then(|v| v.get("agents")).and_then(|a| a.as_object())?;
-    let mut counts: Vec<(String, u64)> = Vec::new();
-    for agent in agents.values() {
-        let name = agent.get("model_name").and_then(|m| m.as_str()).unwrap_or("");
-        if name.is_empty() {
-            continue;
-        }
-        let ts = ["last_activity_at", "last_worked_at", "session_started_at"]
+    let snapshot = read_json(&state_dir.join("model_status_bar.json"));
+    let providers = snapshot
+        .as_ref()
+        .and_then(|value| value["providers"].as_array());
+    let agents = providers
+        .into_iter()
+        .flatten()
+        .filter_map(|provider| provider["agents"].as_array())
+        .flatten();
+    let mut models = BTreeMap::<&str, (u64, BTreeMap<&str, u64>)>::new();
+
+    for agent in agents {
+        let Some(name) = model_label(agent) else { continue };
+        let activity = ["last_activity_at", "last_worked_at", "run_started_at"]
             .iter()
-            .find_map(|k| agent.get(k).and_then(|v| v.as_str()).and_then(date::parse_iso8601));
-        let in_window = match ts {
-            Some(t) => t >= now - WINDOW_SECS && t <= now + 60,
-            None => true, // undated agents still count toward the favorite
-        };
-        if !in_window {
+            .filter_map(|key| agent[*key].as_str().and_then(date::parse_iso8601))
+            .max();
+        if !activity.is_some_and(|time| (now - WINDOW_SECS..=now + 60).contains(&time)) {
             continue;
         }
-        match counts.iter_mut().find(|(n, _)| n == name) {
-            Some(entry) => entry.1 += 1,
-            None => counts.push((name.to_string(), 1)),
+
+        let (count, efforts) = models.entry(name).or_default();
+        *count += 1;
+        if let Some(effort) = agent["reasoning_effort"].as_str().map(str::trim) {
+            if matches!(
+                effort,
+                "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
+            ) {
+                *efforts.entry(effort).or_default() += 1;
+            }
         }
     }
-    counts
+
+    let result = models
         .into_iter()
-        .max_by_key(|(_, c)| *c)
-        .map(|(n, _)| n)
-        .filter(|n| !n.is_empty())
+        .max_by_key(|(_, (count, _))| *count)
+        .map(|(name, (_, efforts))| FavoriteModel {
+            name: name.to_owned(),
+            effort: efforts
+                .into_iter()
+                .max_by_key(|(_, count)| *count)
+                .map(|(effort, _)| effort.to_owned()),
+        });
+    println!("read_favorite_model return={result:?}");
+    result
+}
+
+/// Accept short, single-line model display labels from ACC's model snapshot.
+///
+/// Parameters: agent - ACC model row, which can contain unrelated private fields.
+/// Returns: model label if usable, otherwise None.
+fn model_label(agent: &Value) -> Option<&str> {
+    println!("model_label parameters model_field_present={}", agent.get("model").is_some());
+    let result = agent["model"].as_str().map(str::trim).filter(|name| {
+        let kind = agent["kind"].as_str().unwrap_or_default();
+        !name.is_empty()
+            && name.len() <= 48
+            && name.chars().all(|c| c.is_alphanumeric() || " ._+-".contains(c))
+            && !name.eq_ignore_ascii_case(kind)
+            && !name
+                .as_bytes()
+                .windows(15)
+                .any(|run| run.iter().all(u8::is_ascii_digit))
+    });
+    println!("model_label return={result:?}");
+    result
 }
 
 /// Load all aggregate statistics for the trailing 24-hour window. Missing or
@@ -261,12 +306,12 @@ pub fn load_stats(state_dir: &Path, now: i64) -> Stats {
         favorite_model: read_favorite_model(state_dir, now),
     };
     println!(
-        "load_stats return tokens_24h={} runtime_24h_secs={} commits_24h={} agents_running={} favorite_model_redacted={}",
+        "load_stats return tokens_24h={} runtime_24h_secs={} commits_24h={} agents_running={} favorite_model={:?}",
         stats.tokens_24h,
         stats.runtime_24h_secs,
         stats.commits_24h,
         stats.agents_running,
-        stats.favorite_model.is_some()
+        stats.favorite_model
     );
     stats
 }
@@ -276,7 +321,12 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// Write representative ACC records for an aggregate-window test.
+    ///
+    /// Parameters: dir - state directory; now - fixed current epoch seconds.
+    /// Returns: None.
     fn fixture_state(dir: &Path, now: i64) {
+        println!("fixture_state parameters dir={dir:?} now={now}");
         let (y, m, d) = date::civil_from_days(now.div_euclid(86_400));
         let fmt = |offset_days: i64| -> String {
             let (yy, mm, dd) = date::civil_from_days(now.div_euclid(86_400) + offset_days);
@@ -345,19 +395,25 @@ mod tests {
         };
         let _ = day;
         fs::write(
-            dir.join("state.json"),
+            dir.join("model_status_bar.json"),
             format!(
-                r#"{{"agents":{{"a":{{"model_name":"Secret Model X","last_activity_at":"{}"}},"b":{{"model_name":"Secret Model X","last_activity_at":"{}"}},"c":{{"model_name":"Other Model","last_activity_at":"{}"}}}}}}"#,
+                r#"{{"providers":[{{"agents":[{{"model":"GPT-6.2 Sol","last_activity_at":"{}"}},{{"model":"GPT-6.2 Sol","reasoning_effort":"high","last_activity_at":"{}"}},{{"model":"Other Model","last_activity_at":"{}"}}]}}]}}"#,
                 iso(now - 60),
                 iso(now - 120),
                 iso(now - 90_000)
             ),
         )
         .unwrap();
+        println!("fixture_state return=None");
     }
 
+    /// Verify aggregate values and the favorite model for the window.
+    ///
+    /// Parameters: none.
+    /// Returns: None.
     #[test]
     fn loads_redacted_aggregates_for_window() {
+        println!("loads_redacted_aggregates_for_window parameters=none");
         let now = date::parse_date_key("2026-12-04").unwrap() + 12 * 3600;
         let dir = std::env::temp_dir().join(format!("ldrp-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -368,8 +424,15 @@ mod tests {
         assert_eq!(stats.runtime_24h_secs, 3000.0); // only the in-window interval
         assert_eq!(stats.commits_24h, 5); // today + yesterday only
         assert_eq!(stats.agents_running, 2); // counted, kinds never read into output
-        assert_eq!(stats.favorite_model.as_deref(), Some("Secret Model X"));
+        assert_eq!(
+            stats.favorite_model,
+            Some(FavoriteModel {
+                name: "GPT-6.2 Sol".to_owned(),
+                effort: Some("high".to_owned()),
+            })
+        );
         let _ = fs::remove_dir_all(&dir);
+        println!("loads_redacted_aggregates_for_window return=None");
     }
 
     #[test]

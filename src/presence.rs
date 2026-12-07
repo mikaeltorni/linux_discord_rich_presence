@@ -1,19 +1,16 @@
 //! Build the redacted Discord rich-presence payload.
 //!
-//! Redaction contract: the published activity contains only aggregate numbers
-//! and fixed labels. Repository names, agent types/kinds, model names, star
-//! activity and any absolute paths from ACC state never reach the payload.
+//! The activity contains aggregate counts and the favorite model/effort.
+//! Project and agent identities, star activity and credentials stay private.
 
 use crate::acc_stats::Stats;
 use serde_json::{json, Value};
 
-/// Fixed label shown instead of the favorite model name.
-pub const REDACTED_FAVORITE_LABEL: &str = "hidden";
 /// Asset key for the large image (uploaded in the Discord application).
 pub const LARGE_IMAGE: &str = "logo";
 /// Hover text for the large image; deliberately generic.
 pub const LARGE_TEXT: &str = "agent activity";
-/// Discord truncates details/state at 128 characters.
+/// Maximum size of a Discord details/state field in UTF-8 bytes.
 pub const MAX_FIELD_LEN: usize = 128;
 
 /// Format a token count compactly (e.g. 1_500 -> "1.5k", 2_340_000 -> "2.34M").
@@ -51,16 +48,18 @@ pub fn fmt_duration(secs: f64) -> String {
     result
 }
 
-/// Truncate a presence field to Discord's 128-character limit.
+/// Truncate a presence field to Discord's 128-byte limit.
 ///
 /// Parameters: s - raw field text.
-/// Returns: field text shortened to at most MAX_FIELD_LEN chars.
+/// Returns: field text shortened to at most MAX_FIELD_LEN bytes.
 pub fn clamp_field(s: String) -> String {
     println!("clamp_field parameters s={s:?}");
     let mut result = s;
-    if result.chars().count() > MAX_FIELD_LEN {
-        result = result.chars().take(MAX_FIELD_LEN).collect();
+    let mut end = result.len().min(MAX_FIELD_LEN);
+    while !result.is_char_boundary(end) {
+        end -= 1;
     }
+    result.truncate(end);
     println!("clamp_field return={result:?}");
     result
 }
@@ -70,15 +69,22 @@ pub fn clamp_field(s: String) -> String {
 /// Parameters: stats - aggregate window statistics; now - current epoch seconds.
 /// Returns: Discord activity JSON with details/state/timestamps/assets only.
 pub fn build_activity(stats: &Stats, now: i64) -> Value {
-    println!("build_activity parameters now={now} stats_redacted=true");
+    println!("build_activity parameters stats={stats:?} now={now}");
     let details = clamp_field(format!(
-        "tokens/24h: {} · runtime/24h: {}",
+        "Agents running: {}\nCommits (24h): {}",
+        stats.agents_running, stats.commits_24h
+    ));
+    let favorite = match &stats.favorite_model {
+        Some(model) => match &model.effort {
+            Some(effort) => format!("{} ({effort})", model.name),
+            None => model.name.clone(),
+        },
+        None => "Unavailable".to_owned(),
+    };
+    let state = clamp_field(format!(
+        "Tokens (24h): {}\nRuntime (24h): {}\nFavorite: {favorite}",
         fmt_tokens(stats.tokens_24h),
         fmt_duration(stats.runtime_24h_secs)
-    ));
-    let state = clamp_field(format!(
-        "commits/24h: {} · agents running: {} · favorite model: {}",
-        stats.commits_24h, stats.agents_running, REDACTED_FAVORITE_LABEL
     ));
     let start = now - stats.runtime_24h_secs.max(0.0) as i64;
     let activity = json!({
@@ -127,33 +133,31 @@ mod tests {
         println!("formatting return=None");
     }
 
-    /// Verify payload values and redaction.
+    /// Verify a known model whose effort is missing.
     ///
     /// Parameters: none.
     /// Returns: None.
     #[test]
-    fn activity_is_redacted() {
-        println!("activity_is_redacted parameters=none");
+    fn activity_without_known_effort() {
+        println!("activity_without_known_effort parameters=none");
         let stats = Stats {
             tokens_24h: 1500,
             runtime_24h_secs: 3000.0,
             commits_24h: 5,
             agents_running: 2,
-            favorite_model: Some("Secret Model X".to_string()),
+            favorite_model: Some(crate::acc_stats::FavoriteModel {
+                name: "GPT-6.2 Sol".to_owned(),
+                effort: None,
+            }),
         };
         let now = 1_800_000_000;
         let activity = build_activity(&stats, now);
-        let text = activity.to_string();
-        assert!(text.contains("tokens/24h: 1.5k"));
-        assert!(text.contains("runtime/24h: 50m"));
-        assert!(text.contains("commits/24h: 5"));
-        assert!(text.contains("agents running: 2"));
-        assert!(text.contains("favorite model: hidden"));
-        assert!(!text.contains("Secret Model X"));
+        assert_eq!(activity["details"], "Agents running: 2\nCommits (24h): 5");
+        assert_eq!(activity["state"], "Tokens (24h): 1.5k\nRuntime (24h): 50m\nFavorite: GPT-6.2 Sol");
         assert_eq!(activity["timestamps"]["start"], now - 3000);
         assert!(activity["details"].as_str().unwrap().chars().count() <= MAX_FIELD_LEN);
         assert!(activity["state"].as_str().unwrap().chars().count() <= MAX_FIELD_LEN);
-        println!("activity_is_redacted return=None");
+        println!("activity_without_known_effort return=None");
     }
 
     /// Verify the Discord text field limit.
@@ -163,8 +167,8 @@ mod tests {
     #[test]
     fn clamp_truncates_long_fields() {
         println!("clamp_truncates_long_fields parameters=none");
-        let long = "x".repeat(500);
-        assert_eq!(clamp_field(long).chars().count(), MAX_FIELD_LEN);
+        let long = format!("{}é", "x".repeat(MAX_FIELD_LEN - 1));
+        assert_eq!(clamp_field(long), "x".repeat(MAX_FIELD_LEN - 1));
         println!("clamp_truncates_long_fields return=None");
     }
 }

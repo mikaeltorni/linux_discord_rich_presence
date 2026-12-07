@@ -12,9 +12,10 @@ rather than in `agent_command_center` or `linux_configuration_setup`.
   prerequisite before acting and may bootstrap only the `agent_tracker` base
   component through the owning installer; never auto-install on discovery,
   detect, uninstall or export actions.
-- Redaction contract: published Discord activity contains only aggregate
-  24h stats. Never emit repository/project names or paths, agent kinds,
-  model names, star data or credentials. `tests/presence_pipeline.rs` enforces
+- Redaction contract: published Discord activity contains aggregate
+  24h stats, the current agent count, and the favorite model and effort from
+  ACC’s model status snapshot. Never emit repository/project names or paths,
+  agent kinds, star data or credentials. `tests/presence_pipeline.rs` enforces
   this against fixture secrets.
 - The `startup` component is default-on (systemd user unit enabled at login);
   keep the installer sudo-free in user mode and follow the selected Linux
