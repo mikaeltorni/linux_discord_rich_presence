@@ -197,7 +197,8 @@ fn read_commits(state_dir: &Path, now: i64) -> u64 {
     )
 }
 
-/// Count running agents from the ACC snapshot, including an explicit zero.
+/// Count RUNNING phases from the ACC snapshot, including an explicit zero.
+/// Older snapshot rows without a phase use the active flags.
 /// When the primary snapshot is unavailable, fall back to the status-bar count.
 ///
 /// Parameters: state_dir - ACC tracker state directory.
@@ -210,8 +211,11 @@ fn read_agents_running(state_dir: &Path) -> u64 {
         by_note
             .values()
             .filter(|agent| {
-                agent["run_active"].as_bool().unwrap_or(false)
-                    || agent["active_turn"].as_bool().unwrap_or(false)
+                agent["phase"].as_str().map_or_else(
+                    || agent["run_active"].as_bool().unwrap_or(false)
+                        || agent["active_turn"].as_bool().unwrap_or(false),
+                    |phase| phase == "RUNNING",
+                )
             })
             .count() as u64
     } else {
