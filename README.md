@@ -1,4 +1,4 @@
-# Linux Discord Rich Presence (redacted, ACC-driven)
+# Linux Discord Rich Presence — coding-agent activity for Discord
 
 [![Last commit](https://img.shields.io/github/last-commit/mikaeltorni/linux_discord_rich_presence)](https://github.com/mikaeltorni/linux_discord_rich_presence/commits/master)
 [![Commit activity](https://img.shields.io/github/commit-activity/m/mikaeltorni/linux_discord_rich_presence)](https://github.com/mikaeltorni/linux_discord_rich_presence/graphs/commit-activity)
@@ -6,7 +6,9 @@
 
 This repository is part of [Mt_stack](https://github.com/mikaeltorni/mt_stack), a collection of independent Linux setup projects.
 
-Linux Discord Rich Presence is a Linux-only Rust daemon that reads Agent Command Center (ACC) tracker state and publishes activity to Discord through its local IPC socket. [Agent Command Center](https://github.com/mikaeltorni/linux_agent_command_center)
+Linux Discord Rich Presence is a Rust daemon that shows aggregate Agent Command Center activity in Discord over local IPC.
+
+It reads the [Agent Command Center](https://github.com/mikaeltorni/linux_agent_command_center) tracker state.
 
 While agents are running, the activity text is sent in this order:
 
@@ -113,6 +115,33 @@ All programs in this stack are written in Rust unless otherwise mentioned (see t
 ## Status
 
 See `MIGRATION.md` in mt_stack for the registry status of this project.
+
+## Frequently asked questions
+
+### What does the Discord presence show?
+
+It summarizes Agent Command Center activity, including token counts, runtime,
+and commits over the last 24 hours, plus the number of active agents.
+
+### Does it share project names or credentials?
+
+The presence payload excludes repository names, project paths, and credentials.
+Check the privacy rules above for the fields included by this version.
+
+### Can I preview installer components without Discord?
+
+Yes. Run the [quickstart](#quickstart) to list the components from a fresh clone.
+The catalog query does not start the service.
+
+### What do I need to display the activity?
+
+Set up Agent Command Center, run the daemon as a desktop user, and configure
+your Discord application ID. Enable activity sharing in the Discord desktop app.
+
+### Where does it read the activity data?
+
+It reads Agent Command Center's tracker state. Set `ACC_TRACKER_STATE_DIR`
+when that state is stored somewhere other than the default directory.
 
 ## License
 
