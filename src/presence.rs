@@ -13,16 +13,20 @@ pub const LARGE_TEXT: &str = "agent activity";
 /// Maximum size of a Discord details/state field in UTF-8 bytes.
 pub const MAX_FIELD_LEN: usize = 128;
 
-/// Format a token count compactly (e.g. 1_500 -> "1.5k", 2_340_000 -> "2.34M").
+/// Format a token count compactly (e.g. 1_500 -> "2K", 2_340_000 -> "2.3M").
 ///
 /// Parameters: n - token count.
 /// Returns: compact human-readable string.
 pub fn fmt_tokens(n: u64) -> String {
     println!("fmt_tokens parameters n={n}");
-    let result = if n >= 1_000_000 {
-        format!("{:.2}M", n as f64 / 1_000_000.0)
+    let result = if n >= 1_000_000_000 {
+        format!("{:.2}B", n as f64 / 1_000_000_000.0)
+    } else if n >= 100_000_000 {
+        format!("{:.0}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
     } else if n >= 1_000 {
-        format!("{:.1}k", n as f64 / 1_000.0)
+        format!("{:.0}K", n as f64 / 1_000.0)
     } else {
         format!("{n}")
     };
@@ -107,11 +111,9 @@ pub fn build_activity(stats: &Stats, now: i64) -> Value {
         MAX_FIELD_LEN.saturating_sub(summary.len() + effort.len() + suffix.len()),
     );
     let state = clamp_field(format!("{summary}{name}{effort}{suffix}"));
-    let start = now - stats.runtime_24h_secs.max(0.0) as i64;
     let activity = json!({
         "details": details,
         "state": state,
-        "timestamps": { "start": start },
         "assets": { "large_image": LARGE_IMAGE, "large_text": LARGE_TEXT },
         "instance": false
     });
@@ -146,8 +148,8 @@ mod tests {
     fn formatting() {
         println!("formatting parameters=none");
         assert_eq!(fmt_tokens(999), "999");
-        assert_eq!(fmt_tokens(1500), "1.5k");
-        assert_eq!(fmt_tokens(2_340_000), "2.34M");
+        assert_eq!(fmt_tokens(1500), "2K");
+        assert_eq!(fmt_tokens(2_340_000), "2.3M");
         assert_eq!(fmt_duration(30.0), "30s");
         assert_eq!(fmt_duration(3000.0), "50m");
         assert_eq!(fmt_duration(11_100.0), "3h05m");
@@ -176,9 +178,9 @@ mod tests {
         assert_eq!(activity["details"], "Agents running: 2");
         assert_eq!(
             activity["state"],
-            "5 commits | 1.5k tokens | 50m total runtime | GPT-6.2 Sol as favourite model - in the past 24 hours"
+            "5 commits | 2K tokens | 50m total runtime | GPT-6.2 Sol as favourite model - in the past 24 hours"
         );
-        assert_eq!(activity["timestamps"]["start"], now - 3000);
+        assert!(activity.get("timestamps").is_none());
         assert!(activity["details"].as_str().unwrap().chars().count() <= MAX_FIELD_LEN);
         assert!(activity["state"].as_str().unwrap().chars().count() <= MAX_FIELD_LEN);
         println!("activity_without_known_effort return=None");

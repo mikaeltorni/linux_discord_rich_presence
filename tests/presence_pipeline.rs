@@ -25,7 +25,7 @@ fn write_fixture_state(dir: &Path, now: i64) {
     fs::write(
         dir.join("daily_token_usage.json"),
         format!(
-            r#"{{"daily":{{"{today}":1000,"{yesterday}":500,"{old}":999999}}}}"#
+            r#"{{"daily":{{"{today}":669780000,"{yesterday}":0,"{old}":999999}}}}"#
         ),
     )
     .unwrap();
@@ -53,6 +53,9 @@ fn write_fixture_state(dir: &Path, now: i64) {
     daily.insert("stars".to_string(), stars.into());
     daily.insert("star_actors".to_string(), star_actors.into());
     daily.insert("tokens".to_string(), serde_json::Map::new().into());
+    daily.insert("runtime".to_owned(), serde_json::json!({
+        today: {"seconds": 9000}, yesterday: {"seconds": 0}, old: {"seconds": 80000}
+    }));
     let mut doc = serde_json::Map::new();
     doc.insert("daily".to_string(), daily.into());
     doc.insert(
@@ -163,8 +166,9 @@ fn end_to_end_payload_is_redacted_and_correct() {
     assert_eq!(activity["details"], "Agents running: 2");
     assert_eq!(
         activity["state"],
-        "5 commits | 1.5k tokens | 50m total runtime | GPT-6.2 Sol (high) as favourite model - in the past 24 hours"
+        "5 commits | 670M tokens | 2h30m total runtime | GPT-6.2 Sol (high) as favourite model - in the past 24 hours"
     );
+    assert!(activity.get("timestamps").is_none());
     // Confidential values from the fixture must never appear.
     for secret in [
         "Secret Model X",
