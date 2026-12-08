@@ -71,7 +71,8 @@ fn acknowledge(stream: &mut UnixStream) -> io::Result<Value> {
 /// Returns: result of writing and atomically replacing the snapshot.
 fn set_running(root: &Path, running: bool) -> io::Result<()> {
     println!("set_running parameters root={root:?} running={running}");
-    let snapshot = json!({"by_note_id":{"agent":{"active_turn":running,"run_active":false}}});
+    let phase = if running { "RUNNING" } else { "RATE" };
+    let snapshot = json!({"by_note_id":{"agent":{"phase":phase,"active_turn":true,"run_active":true}}});
     let staged = root.join("status.tmp");
     fs::write(&staged, snapshot.to_string())?;
     let result = fs::rename(staged, root.join("agent_status_snapshot.json"));
