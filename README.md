@@ -37,6 +37,16 @@ This addon **depends on ACC** and inherits its data from the ACC tracker state d
 
 On a clean machine, install ACC first, then this repository. Set `AGENT_COMMAND_CENTER_DIR` to use an explicit ACC checkout. The same dependency path applies to CLI, aggregate-menu and single-owner configuration actions.
 
+## Quickstart
+
+Clone the project and see which installer components are available:
+
+```bash
+git clone --depth 1 https://github.com/mikaeltorni/linux_discord_rich_presence.git
+cd linux_discord_rich_presence
+bash install.sh --list-components
+```
+
 ## Installation
 
 ```bash
