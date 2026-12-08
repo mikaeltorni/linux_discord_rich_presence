@@ -239,7 +239,7 @@ fn read_favorite_model(state_dir: &Path, now: i64) -> Option<FavoriteModel> {
             .iter()
             .filter_map(|key| agent[*key].as_str().and_then(date::parse_iso8601))
             .max();
-        if !activity.is_some_and(|time| (now - WINDOW_SECS..=now + 60).contains(&time)) {
+        if !activity.is_some_and(|time| (now - WINDOW_SECS..=now).contains(&time)) {
             continue;
         }
 

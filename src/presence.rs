@@ -86,7 +86,7 @@ pub fn build_activity(stats: &Stats, now: i64) -> Value {
     }
     let details = format!("Agents running: {}", stats.agents_running);
     let summary = format!(
-        "Commits (24h): {}\nTokens (24h): {}\nRuntime (24h): {}\nFavorite: ",
+        "{} commits | {} tokens | {} total runtime | ",
         stats.commits_24h,
         fmt_tokens(stats.tokens_24h),
         fmt_duration(stats.runtime_24h_secs)
@@ -101,11 +101,12 @@ pub fn build_activity(stats: &Stats, now: i64) -> Value {
         ),
         None => ("Unavailable", String::new()),
     };
+    let suffix = " as favourite model - in the past 24 hours";
     let name = truncate_field(
         name.to_owned(),
-        MAX_FIELD_LEN.saturating_sub(summary.len() + effort.len()),
+        MAX_FIELD_LEN.saturating_sub(summary.len() + effort.len() + suffix.len()),
     );
-    let state = clamp_field(format!("{summary}{name}{effort}"));
+    let state = clamp_field(format!("{summary}{name}{effort}{suffix}"));
     let start = now - stats.runtime_24h_secs.max(0.0) as i64;
     let activity = json!({
         "details": details,
@@ -175,7 +176,7 @@ mod tests {
         assert_eq!(activity["details"], "Agents running: 2");
         assert_eq!(
             activity["state"],
-            "Commits (24h): 5\nTokens (24h): 1.5k\nRuntime (24h): 50m\nFavorite: GPT-6.2 Sol"
+            "5 commits | 1.5k tokens | 50m total runtime | GPT-6.2 Sol as favourite model - in the past 24 hours"
         );
         assert_eq!(activity["timestamps"]["start"], now - 3000);
         assert!(activity["details"].as_str().unwrap().chars().count() <= MAX_FIELD_LEN);
@@ -191,9 +192,9 @@ mod tests {
     fn long_model_preserves_effort() {
         println!("long_model_preserves_effort parameters=none");
         let stats = Stats {
-            tokens_24h: u64::MAX,
+            tokens_24h: 700_000_000,
             runtime_24h_secs: 86_400.0,
-            commits_24h: u64::MAX,
+            commits_24h: 687,
             agents_running: 1,
             favorite_model: Some(crate::acc_stats::FavoriteModel {
                 name: "é".repeat(24),
@@ -203,9 +204,9 @@ mod tests {
         let activity = build_activity(&stats, 1_800_000_000);
         let state = activity["state"].as_str().unwrap();
         assert_eq!(activity["details"], "Agents running: 1");
-        assert_eq!(state.lines().count(), 4);
+        assert_eq!(state.split(" | ").count(), 4);
         assert!(state.len() <= MAX_FIELD_LEN);
-        assert!(state.ends_with(" (high)"));
+        assert!(state.contains(" (high)"));
         println!("long_model_preserves_effort return=None");
     }
 

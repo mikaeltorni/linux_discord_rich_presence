@@ -83,7 +83,7 @@ fn write_fixture_state(dir: &Path, now: i64) {
         ("Mistral Large 4", "medium", -30),
         ("Mistral Large 4", "medium", -90),
         ("Mistral Large 4", "medium", -90_000),
-        ("Mistral Large 4", "medium", 600),
+        ("Mistral Large 4", "medium", 30),
     ] {
         agents.push(serde_json::json!({
             "model": model,
@@ -163,7 +163,7 @@ fn end_to_end_payload_is_redacted_and_correct() {
     assert_eq!(activity["details"], "Agents running: 2");
     assert_eq!(
         activity["state"],
-        "Commits (24h): 5\nTokens (24h): 1.5k\nRuntime (24h): 50m\nFavorite: GPT-6.2 Sol (high)"
+        "5 commits | 1.5k tokens | 50m total runtime | GPT-6.2 Sol (high) as favourite model - in the past 24 hours"
     );
     // Confidential values from the fixture must never appear.
     for secret in [
