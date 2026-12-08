@@ -12,20 +12,17 @@ While agents are running, the activity text is sent in this order:
 
 ```text
 Agents running: 3
-Commits (24h): 318
-Tokens (24h): 355.63M
-Runtime (24h): 15h46m
-Favorite: GPT-6.2 Sol (high)
+687 commits | 700M tokens | 13h01m total runtime | GPT-6.2 Sol (high) as favourite model - in the past 24 hours
 ```
 
 | Field | ACC data |
 | --- | --- |
-| Agents running | Count of agents with `run_active` or `active_turn` in `agent_status_snapshot.json`. The status-bar total is a fallback when this snapshot is unavailable. |
+| Agents running | Count of agents in the `RUNNING` phase in `agent_status_snapshot.json`. Older rows without a phase use the active flags. The status-bar total is a fallback when this snapshot is unavailable. |
 | Commits and tokens | Calendar-day totals from `daily_activity.json` and `daily_token_usage.json` for the UTC days that intersect the trailing 24 hours. |
-| Runtime | Coverage clipped to the trailing 24 hours from `daily_agent_runtime.json`, with daily totals as a fallback. |
-| Favorite | Most common model among recent agents in `model_status_bar.json`, followed by the most common recorded effort for that model when available. |
+| Runtime | All-agent local-day totals from `daily_activity.json` as shown by AFK, with sampled agent seconds as a fallback. The portion of a previous day within the trailing window is estimated from its daily total. |
+| Favorite | Most common model among snapshot agents with activity in the trailing 24 hours in `model_status_bar.json`, followed by the most common recorded effort for that model when available. |
 
-The running count has its own field so it stays visible in the compact card. Discord condenses the remaining rows into its second text field in compact views. Hover over the summary in the desktop app to see the line breaks and full model name with reasoning effort. Project and repository names and paths, agent identities and kinds, star data, and credentials stay private.
+The running count has its own field so it stays visible in the compact card. The second field separates the four metrics with pipes. Tokens use the AFK display’s precision. Project and repository names and paths, agent identities and kinds, star data, and credentials stay private.
 
 ## Repository dependency: ACC (agent_command_center)
 
@@ -92,7 +89,7 @@ linux-discord-rich-presence --help          # also -h
 linux-discord-rich-presence --version       # also -V
 ```
 
-The daemon resolves the ID from `--client-id`, `DISCORD_RICH_PRESENCE_CLIENT_ID`, then the setup file. The ACC directory defaults to `$ACC_TRACKER_STATE_DIR`, then `$XDG_STATE_HOME/codex-agent-tracker`, then `~/.local/state/codex-agent-tracker`. Socket discovery checks `discord-ipc-0..9` under `$XDG_RUNTIME_DIR` (or `/run/user/<uid>`), its `snap.*` subdirectories, and `/tmp`. The timer starts at the current time minus the aggregate runtime when each update is sent.
+The daemon resolves the ID from `--client-id`, `DISCORD_RICH_PRESENCE_CLIENT_ID`, then the setup file. The ACC directory defaults to `$ACC_TRACKER_STATE_DIR`, then `$XDG_STATE_HOME/codex-agent-tracker`, then `~/.local/state/codex-agent-tracker`. Socket discovery checks `discord-ipc-0..9` under `$XDG_RUNTIME_DIR` (or `/run/user/<uid>`), its `snap.*` subdirectories, and `/tmp`.
 
 ## Development
 
