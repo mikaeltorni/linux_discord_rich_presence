@@ -129,47 +129,56 @@ fn read_tokens(state_dir: &Path, now: i64) -> u64 {
     )
 }
 
-/// Agent runtime seconds inside the last 24 hours, computed from coverage
-/// intervals clipped to the window (falls back to per-day harness sums).
+/// Estimate rolling agent time from the local-day totals used by ACC.
 ///
-/// Parameters: state_dir - ACC tracker state directory; now - epoch seconds.
-/// Returns: runtime seconds within `[now - WINDOW_SECS, now]`.
+/// Parameters: state_dir - ACC tracker directory; now - epoch seconds.
+/// Returns: all-agent seconds, prorated for partially overlapping completed days.
 fn read_runtime(state_dir: &Path, now: i64) -> f64 {
     println!("read_runtime parameters state_dir={state_dir:?} now={now}");
-    let doc = read_json(&state_dir.join("daily_agent_runtime.json"));
-    let window_start = (now - WINDOW_SECS) as f64;
-    let mut total = 0.0f64;
-    let mut covered = false;
-    if let Some(coverage) = doc.as_ref().and_then(|v| v.get("coverage")).and_then(|c| c.as_array()) {
-        for interval in coverage {
-            if let Some(pair) = interval.as_array() {
-                if pair.len() == 2 {
-                    if let (Some(a), Some(b)) = (pair[0].as_f64(), pair[1].as_f64()) {
-                        covered = true;
-                        total += (b.min(now as f64) - a.max(window_start)).max(0.0);
-                    }
-                }
+    let afk = read_json(&state_dir.join("daily_activity.json"));
+    let sampled = read_json(&state_dir.join("daily_agent_runtime.json"));
+    let cells = afk.as_ref().and_then(|doc| doc["daily"]["runtime"].as_object());
+    let samples = sampled.as_ref().and_then(|doc| doc["daily"].as_object());
+    let total = cells
+        .into_iter()
+        .flatten()
+        .map(|(day, cell)| (day, cell["seconds"].as_f64()))
+        .chain(samples.into_iter().flatten().filter_map(|(day, kinds)| {
+            if cells.and_then(|rows| rows.get(day)).and_then(|cell| cell["seconds"].as_f64()).is_some() {
+                return None;
             }
-        }
-    }
-    if covered {
-        return total;
-    }
-    // Fallback: per-day per-harness seconds for in-window days.
-    if let Some(daily) = doc.as_ref().and_then(|v| v.get("daily")).and_then(|d| d.as_object()) {
-        for (key, harnesses) in daily {
-            if date_key_in_window(key, now) {
-                if let Some(map) = harnesses.as_object() {
-                    for value in map.values() {
-                        if let Some(secs) = value.as_f64() {
-                            total += secs.max(0.0);
-                        }
-                    }
-                }
-            }
-        }
-    }
+            let seconds = kinds.as_object()?.values().filter_map(Value::as_f64).sum();
+            Some((day, Some(seconds)))
+        }))
+        .filter_map(|(day, seconds)| Some(seconds?.max(0.0) * runtime_day_weight(day, now)))
+        .sum();
+    println!("read_runtime return={total}");
     total
+}
+
+/// Find the share of a local day's recorded runtime eligible for the window.
+///
+/// Parameters: day - ACC local calendar date; now - current epoch seconds.
+/// Returns: a fraction from zero to one. Today's totals are already elapsed.
+fn runtime_day_weight(day: &str, now: i64) -> f64 {
+    println!("runtime_day_weight parameters day={day} now={now}");
+    use chrono::{Local, NaiveDate, TimeZone};
+    let bounds = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok().and_then(|date| {
+        let start = Local.from_local_datetime(&date.and_hms_opt(0, 0, 0)?).earliest()?;
+        let end = Local.from_local_datetime(&date.succ_opt()?.and_hms_opt(0, 0, 0)?).earliest()?;
+        Some((start.timestamp(), end.timestamp()))
+    });
+    let weight = bounds.map_or(0.0, |(start, end)| {
+        let recorded_end = end.min(now);
+        let recorded_length = recorded_end - start;
+        if recorded_length <= 0 {
+            return 0.0;
+        }
+        let overlap = (recorded_end - start.max(now - WINDOW_SECS)).max(0);
+        overlap as f64 / recorded_length as f64
+    });
+    println!("runtime_day_weight return={weight}");
+    weight
 }
 
 /// Commits in the last 24 hours. Star counters and per-project maps in
@@ -420,7 +429,7 @@ mod tests {
         fixture_state(&dir, now);
         let stats = load_stats(&dir, now);
         assert_eq!(stats.tokens_24h, 1500); // today + yesterday, old day excluded
-        assert_eq!(stats.runtime_24h_secs, 3000.0); // only the in-window interval
+        assert_eq!(stats.runtime_24h_secs, 100.0); // sampled agent time
         assert_eq!(stats.commits_24h, 5); // today + yesterday only
         assert_eq!(stats.agents_running, 2); // counted, kinds never read into output
         assert_eq!(

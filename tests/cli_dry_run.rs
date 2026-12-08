@@ -37,7 +37,7 @@ fn dry_run_prints_redacted_payload_and_makes_no_connections() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("42.0k tokens"), "stdout: {stdout}");
+    assert!(stdout.contains("42K tokens"), "stdout: {stdout}");
     assert!(stdout.contains("Unavailable as favourite model"), "stdout: {stdout}");
     assert!(
         !stdout.contains("Secret Model Y"),
