@@ -1,5 +1,9 @@
 # Linux Discord Rich Presence (redacted, ACC-driven)
 
+[![Last commit](https://img.shields.io/github/last-commit/mikaeltorni/linux_discord_rich_presence)](https://github.com/mikaeltorni/linux_discord_rich_presence/commits/master)
+[![Commit activity](https://img.shields.io/github/commit-activity/m/mikaeltorni/linux_discord_rich_presence)](https://github.com/mikaeltorni/linux_discord_rich_presence/graphs/commit-activity)
+[![Issues](https://img.shields.io/github/issues/mikaeltorni/linux_discord_rich_presence)](https://github.com/mikaeltorni/linux_discord_rich_presence/issues)
+
 This repository is part of [Mt_stack](https://github.com/mikaeltorni/mt_stack), a collection of independent Linux setup projects.
 
 Linux Discord Rich Presence is a Linux-only Rust daemon that reads Agent Command Center (ACC) tracker state and publishes activity to Discord through its local IPC socket. [Agent Command Center](https://github.com/mikaeltorni/linux_agent_command_center)
