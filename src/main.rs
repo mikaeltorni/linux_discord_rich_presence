@@ -46,8 +46,8 @@ fn usage() -> &'static str {
     let help = "linux-discord-rich-presence — redacted Discord rich presence from Codex usage (Linux only)\n\
      Usage: linux-discord-rich-presence [OPTIONS]\n\
      Options:\n\
-     \x20 --state-dir DIR   Enable optional ACC stats (or set $ACC_TRACKER_STATE_DIR)\n\
-     \x20 DISCORD_CODEX_HOMES supplies colon-separated Codex homes.\n\
+     \x20 --state-dir DIR   Override the automatically discovered optional ACC state directory\n\
+     \x20 DISCORD_CODEX_HOMES overrides Codex home discovery with a colon-separated list.\n\
      \x20 --socket PATH     Discord IPC socket (default: auto-discover discord-ipc-0..9)\n\
      \x20 --client-id ID    Discord application client id (or $DISCORD_RICH_PRESENCE_CLIENT_ID\n\
      \x20                   or ~/.config/linux-discord-rich-presence/client_id)\n\
@@ -65,14 +65,25 @@ fn usage() -> &'static str {
     help
 }
 
-/// Resolve an explicitly configured optional tracker path.
+/// Locate optional ACC state from an override or the standard state location.
 /// Parameters: none.
-/// Returns: ACC state directory override, if configured.
+/// Returns: a tracker state path if an override, state home, or user home is available.
 fn default_state_dir() -> Option<PathBuf> {
     println!("default_state_dir parameters=none");
     let result = std::env::var_os("ACC_TRACKER_STATE_DIR")
         .filter(|value| !value.is_empty())
-        .map(PathBuf::from);
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .or_else(|| {
+                    std::env::var_os("HOME")
+                        .filter(|value| !value.is_empty())
+                        .map(|value| PathBuf::from(value).join(".local/state"))
+                })
+                .map(|path| path.join("codex-agent-tracker"))
+        });
     println!("default_state_dir return={result:?}");
     result
 }
