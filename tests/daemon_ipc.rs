@@ -140,7 +140,7 @@ fn daemon_reuses_the_connection_then_reconnects() {
         );
     }
     for index in [1, 4] {
-        assert_eq!(updates[index]["details"], "Agents running: 1");
+        assert_eq!(updates[index]["details"], "1 running | 0 commits | 0 tokens | 0s total runtime | Unavailable as favourite model");
     }
     assert!(!output.contains(id));
     println!("daemon_reuses_the_connection_then_reconnects return=None");
