@@ -113,3 +113,86 @@ fn dry_run_reads_multiple_codex_homes_without_acc() {
     fs::remove_dir_all(root).unwrap();
     println!("dry_run_reads_multiple_codex_homes_without_acc return=None");
 }
+
+/// Resolve local tracker metrics and usual Codex homes without extra configuration.
+///
+/// Parameters: none.
+/// Returns: None.
+#[test]
+fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
+    println!("dry_run_discovers_tracker_metrics_and_numbered_codex_homes parameters=none");
+    let root = std::env::temp_dir().join(format!("ldrp-discovery-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let bin = root.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let collector = std::env::var_os("CODEX_TOKEN_COUNTER_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/bin"))
+        .join("linux_codex_token_counter.py");
+    fs::copy(collector, bin.join("linux_codex_token_counter.py")).unwrap();
+    let now = chrono::Utc::now();
+    for (name, tokens) in [(".codex", 13_000), (".codex-account-2", 29_000), (".codex-account-backup", 50_000)] {
+        let sessions = root.join(name).join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let event = serde_json::json!({
+            "timestamp": now.timestamp() - 60,
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {"total_token_usage": {"total_tokens": tokens}}
+            }
+        });
+        fs::write(sessions.join("standalone.jsonl"), event.to_string()).unwrap();
+    }
+    let tracker = root.join(".local/state/codex-agent-tracker");
+    fs::create_dir_all(&tracker).unwrap();
+    fs::write(tracker.join("agent_status_snapshot.json"), r#"{"by_note_id":{"a":{"phase":"RUNNING"}}}"#).unwrap();
+    let daily = serde_json::json!({
+        "daily": {
+            "commits": { now.format("%F").to_string(): 3 },
+            "runtime": { now.with_timezone(&chrono::Local).format("%F").to_string(): {"seconds": 900} }
+        }
+    });
+    fs::write(tracker.join("daily_activity.json"), daily.to_string()).unwrap();
+    let model = serde_json::json!({
+        "providers": [{"agents": [{"model": "Fixture Model", "last_activity_at": now.to_rfc3339()}]}]
+    });
+    fs::write(tracker.join("model_status_bar.json"), model.to_string()).unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"));
+    command.env("HOME", &root)
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("ACC_TRACKER_STATE_DIR")
+        .env_remove("CODEX_HOME")
+        .env_remove("DISCORD_CODEX_HOMES")
+        .arg("--dry-run");
+    let output = command.output().unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for expected in ["42K tokens", "Agents running: 1", "3 commits", "15m total runtime", "Fixture Model as favourite model"] {
+        assert!(stdout.contains(expected), "missing {expected:?} in stdout: {stdout}");
+    }
+
+    let xdg = root.join("custom-state");
+    fs::create_dir_all(&xdg).unwrap();
+    fs::rename(&tracker, xdg.join("codex-agent-tracker")).unwrap();
+    let xdg_output = command.env("XDG_STATE_HOME", &xdg).output().unwrap();
+    assert!(xdg_output.status.success());
+    assert!(String::from_utf8_lossy(&xdg_output.stdout).contains("Agents running: 1"));
+
+    let standalone = command
+        .env("ACC_TRACKER_STATE_DIR", root.join("missing-tracker"))
+        .output().unwrap();
+    assert!(standalone.status.success());
+    assert!(String::from_utf8_lossy(&standalone.stdout).contains("42K tokens in the past 24 hours"));
+
+    let single = command.env("CODEX_HOME", root.join(".codex")).output().unwrap();
+    assert!(single.status.success());
+    assert!(String::from_utf8_lossy(&single.stdout).contains("13K tokens in the past 24 hours"));
+
+    let explicit = command.env("DISCORD_CODEX_HOMES", root.join(".codex-account-2")).output().unwrap();
+    assert!(explicit.status.success());
+    assert!(String::from_utf8_lossy(&explicit.stdout).contains("29K tokens in the past 24 hours"));
+    fs::remove_dir_all(root).unwrap();
+    println!("dry_run_discovers_tracker_metrics_and_numbered_codex_homes return=None");
+}
