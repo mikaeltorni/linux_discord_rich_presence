@@ -9,3 +9,5 @@ pub mod date;
 pub mod ipc;
 pub mod presence;
 pub mod setup;
+
+pub mod token_stats;

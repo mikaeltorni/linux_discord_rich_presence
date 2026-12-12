@@ -81,9 +81,18 @@ fn truncate_field(mut text: String, max_bytes: usize) -> String {
 /// Build the redacted activity or clear it if the tracker is idle.
 ///
 /// Parameters: stats - aggregate window statistics; now - current epoch seconds.
-/// Returns: Discord activity JSON when agents are running, or null to clear it.
+/// Returns: Discord activity JSON for tracked work or standalone Codex usage, or null when idle.
 pub fn build_activity(stats: &Stats, now: i64) -> Value {
     println!("build_activity parameters stats={stats:?} now={now}");
+    if !stats.agent_count_known && stats.agents_running == 0 && stats.tokens_24h > 0 {
+        let activity = json!({
+            "details": format!("{} tokens in the past 24 hours", fmt_tokens(stats.tokens_24h)),
+            "assets": { "large_image": LARGE_IMAGE, "large_text": LARGE_TEXT },
+            "instance": false
+        });
+        println!("build_activity return={activity}");
+        return activity;
+    }
     if stats.agents_running == 0 {
         println!("build_activity return=null");
         return Value::Null;
@@ -167,6 +176,7 @@ mod tests {
             tokens_24h: 1500,
             runtime_24h_secs: 3000.0,
             commits_24h: 5,
+            agent_count_known: true,
             agents_running: 2,
             favorite_model: Some(crate::acc_stats::FavoriteModel {
                 name: "GPT-6.2 Sol".to_owned(),
@@ -197,6 +207,7 @@ mod tests {
             tokens_24h: 700_000_000,
             runtime_24h_secs: 86_400.0,
             commits_24h: 687,
+            agent_count_known: true,
             agents_running: 1,
             favorite_model: Some(crate::acc_stats::FavoriteModel {
                 name: "é".repeat(24),

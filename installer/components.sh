@@ -10,7 +10,7 @@
 # Entry format: "id|label|default(on/off)|function[|detect_fn[|uninstall_fn]]".
 
 ISC_REPO_NAME="linux_discord_rich_presence"
-ISC_REPO_LABEL="Redacted Discord rich presence for ACC agent activity"
+ISC_REPO_LABEL="Redacted Discord rich presence for Codex usage"
 ISC_CORE=ldrp_install_core
 
 ISC_COMPONENTS=(

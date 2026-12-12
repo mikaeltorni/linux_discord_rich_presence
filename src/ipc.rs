@@ -218,19 +218,42 @@ pub fn publish_activity(
     println!("publish_activity parameters stream={stream:?} state_dir={state_dir:?} now={now}");
     let stats = acc_stats::load_stats(state_dir, now);
     let activity = presence::build_activity(&stats, now);
-    let nonce = format!("ldrp-{now}");
-    let payload = presence::build_set_activity(std::process::id(), &activity, &nonce);
-    send_activity(stream, &payload).map_err(|error| error.to_string())?;
+    let payload = presence::build_set_activity(std::process::id(), &activity, &format!("ldrp-{now}"));
+    publish_payload(stream, &payload)?;
+    println!("publish_activity return={payload}");
+    Ok(payload)
+}
+
+/// Send a constructed payload and require the matching Discord acknowledgment.
+/// Parameters: stream - handshaken connection; payload - SET_ACTIVITY command.
+/// Returns: unit after acknowledgment, or a connection or protocol error.
+pub fn publish_payload(stream: &mut UnixStream, payload: &Value) -> Result<(), String> {
+    println!("publish_payload parameters stream={stream:?} payload={payload}");
+    send_activity(stream, payload).map_err(|error| error.to_string())?;
     let (op, body) = read_response(stream, "Discord activity acknowledgment")
         .map_err(|error| error.to_string())?;
     check_server_frame(op, &body).map_err(|error| error.to_string())?;
     let ack: Value = serde_json::from_str(&body)
         .map_err(|error| format!("invalid Discord activity acknowledgment: {error}"))?;
-    if op != OP_FRAME || ack["cmd"] != "SET_ACTIVITY" || ack["nonce"] != nonce {
+    if op != OP_FRAME || ack["cmd"] != "SET_ACTIVITY" || ack["nonce"] != payload["nonce"] {
         return Err("unexpected Discord activity acknowledgment".to_owned());
     }
-    println!("publish_activity return={payload}");
-    Ok(payload)
+    println!("publish_payload return=Ok(())");
+    Ok(())
+}
+
+/// Connect and send a constructed payload once.
+/// Parameters: socket - Discord IPC socket; client_id - application ID; payload - SET_ACTIVITY command.
+/// Returns: acknowledged payload, or a redacted connection error.
+pub fn send_once(socket: &Path, client_id: &str, payload: &Value) -> Result<Value, String> {
+    println!("send_once parameters socket={socket:?} client_id=[redacted] payload={payload}");
+    let result = connect_and_handshake(socket, client_id)
+        .map_err(|error| error.to_string())
+        .and_then(|mut stream| publish_payload(&mut stream, payload))
+        .map(|()| payload.clone())
+        .map_err(|error| error.replace(client_id, "[redacted]"));
+    println!("send_once return={result:?}");
+    result
 }
 
 /// Connect, handshake, and send one Discord update.

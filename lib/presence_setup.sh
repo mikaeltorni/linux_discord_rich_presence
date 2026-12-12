@@ -9,47 +9,29 @@ if ! declare -F msg >/dev/null 2>&1; then
   msg() { printf '\n==> %s\n' "$*"; }
 fi
 
-# ldrp_state_dir - resolve the ACC (Agent Command Center) tracker state dir.
-# Parameters: none (uses ACC_TRACKER_STATE_DIR or the target user's state home).
-# Returns: prints the state dir path; always 0.
-ldrp_state_dir() {
-  printf 'ldrp_state_dir parameters=none\n' >&2
-  printf '%s\n' "${ACC_TRACKER_STATE_DIR:-$TARGET_HOME/.local/state/codex-agent-tracker}"
-}
-
-# ldrp_require_acc - enforce the ACC prerequisite before any dependent action.
-# Reuses the installed ACC tracker state when present; when only a sibling
-# linux_agent_command_center checkout exists, runs that owner's narrow agent_tracker
-# component through its own installer, verifies the result, and only then
-# proceeds. Stops when the required base cannot be produced.
-# Parameters: none. Returns: 0 when the ACC state dir exists afterwards.
-ldrp_require_acc() {
-  printf 'ldrp_require_acc parameters=none\n' >&2
-  local state_dir
-  state_dir="$(ldrp_state_dir)"
-  if [[ -d "$state_dir" ]]; then
-    printf 'ldrp_require_acc return=0 (reusing %s)\n' "$state_dir" >&2
-    return 0
-  fi
-  local acc_checkout="${AGENT_COMMAND_CENTER_DIR:-$SCRIPT_DIR/../linux_agent_command_center}"
-  if [[ -z "${AGENT_COMMAND_CENTER_DIR:-}" && ! -f "$acc_checkout/install.sh" ]]; then
-    acc_checkout="$SCRIPT_DIR/../agent_command_center"
-  fi
-  if [[ -f "$acc_checkout/install.sh" ]]; then
-    msg "ACC tracker state missing; installing the agent_tracker base component via linux_agent_command_center"
-    if ! bash "$acc_checkout/install.sh" --select agent_tracker; then
-      printf 'ERROR: ACC base component agent_tracker failed; stopping dependent actions\n' >&2
-      return 1
+# Resolve the shared collector before installing the Discord daemon.
+# Parameters: none; uses the target home and an optional checkout override.
+# Returns: zero when the collector is executable, otherwise failure.
+ldrp_require_counter() {
+  printf 'ldrp_require_counter parameters=none\n' >&2
+  local installed="$TARGET_HOME/.local/bin/linux_codex_token_counter.py"
+  local checkout="${CODEX_TOKEN_COUNTER_DIR:-$SCRIPT_DIR/../linux_codex_token_counter_dep}"
+  local status=0
+  if [[ ! -x "$installed" ]]; then
+    if [[ -z "${CODEX_TOKEN_COUNTER_DIR:-}" && ! -f "$checkout/install.sh" ]]; then
+      checkout="$TARGET_HOME/projects/linux_codex_token_counter_dep"
     fi
-    state_dir="$(ldrp_state_dir)"
+    if { [[ -f "$checkout/install.sh" ]] || ensure_linked_repository \
+      "Codex token counter" "$checkout" "https://github.com/mikaeltorni/linux_codex_token_counter_dep.git"; } &&
+      bash "$checkout/install.sh" --select token_counter && [[ -x "$installed" ]]; then
+      status=0
+    else
+      printf 'ERROR: Codex token counter dependency could not be installed\n' >&2
+      status=1
+    fi
   fi
-  if [[ ! -d "$state_dir" ]]; then
-    printf 'ERROR: ACC (linux_agent_command_center) tracker state not found at %s\n' "$state_dir" >&2
-    printf '       Install linux_agent_command_center first (its agent_tracker component), or set ACC_TRACKER_STATE_DIR.\n' >&2
-    return 1
-  fi
-  printf 'ldrp_require_acc return=0\n' >&2
-  return 0
+  printf 'ldrp_require_counter return=%s\n' "$status" >&2
+  return "$status"
 }
 
 # ldrp_install_core - build the Rust daemon and install the binary plus the
@@ -57,7 +39,7 @@ ldrp_require_acc() {
 # Parameters: none. Returns: 0 on success, nonzero on build/install failure.
 ldrp_install_core() {
   printf 'ldrp_install_core parameters=none\n' >&2
-  ldrp_require_acc || return 1
+  ldrp_require_counter || return 1
   local cargo_bin
   cargo_bin="$(command -v cargo || true)"
   if [[ -z "$cargo_bin" && -x "$TARGET_HOME/.cargo/bin/cargo" ]]; then

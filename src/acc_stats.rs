@@ -31,6 +31,8 @@ pub struct Stats {
     pub commits_24h: u64,
     /// Number of agents currently running (no identity, no type).
     pub agents_running: u64,
+    /// Whether a tracker published a running count.
+    pub agent_count_known: bool,
     /// Model seen on the most recent-window agents and its common effort.
     pub favorite_model: Option<FavoriteModel>,
 }
@@ -202,13 +204,13 @@ fn read_commits(state_dir: &Path, now: i64) -> u64 {
 /// When the primary snapshot is unavailable, fall back to the status-bar count.
 ///
 /// Parameters: state_dir - ACC tracker state directory.
-/// Returns: count of running agents, or zero when neither source has a count.
-fn read_agents_running(state_dir: &Path) -> u64 {
+/// Returns: published count of running agents, if available.
+fn read_agents_running(state_dir: &Path) -> Option<u64> {
     println!("read_agents_running parameters state_dir={state_dir:?}");
     let snapshot = read_json(&state_dir.join("agent_status_snapshot.json"));
     let by_note = snapshot.as_ref().and_then(|value| value["by_note_id"].as_object());
     let count = if let Some(by_note) = by_note {
-        by_note
+        Some(by_note
             .values()
             .filter(|agent| {
                 agent["phase"].as_str().map_or_else(
@@ -217,13 +219,12 @@ fn read_agents_running(state_dir: &Path) -> u64 {
                     |phase| phase == "RUNNING",
                 )
             })
-            .count() as u64
+            .count() as u64)
     } else {
         read_json(&state_dir.join("model_status_bar.json"))
             .and_then(|value| value["total_running"].as_u64())
-            .unwrap_or(0)
     };
-    println!("read_agents_running return={count}");
+    println!("read_agents_running return={count:?}");
     count
 }
 
@@ -310,11 +311,13 @@ fn model_label(agent: &Value) -> Option<&str> {
 /// Returns: populated Stats struct.
 pub fn load_stats(state_dir: &Path, now: i64) -> Stats {
     println!("load_stats parameters state_dir={state_dir:?} now={now}");
+    let running = read_agents_running(state_dir);
     let stats = Stats {
         tokens_24h: read_tokens(state_dir, now),
         runtime_24h_secs: read_runtime(state_dir, now),
         commits_24h: read_commits(state_dir, now),
-        agents_running: read_agents_running(state_dir),
+        agents_running: running.unwrap_or(0),
+        agent_count_known: running.is_some(),
         favorite_model: read_favorite_model(state_dir, now),
     };
     println!(

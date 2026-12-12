@@ -1,4 +1,4 @@
-//! linux-discord-rich-presence — redacted Discord rich presence from ACC stats.
+//! linux-discord-rich-presence — redacted Discord rich presence from Codex usage.
 //!
 //! Reads aggregate 24-hour statistics from the ACC (Agent Command Center)
 //! tracker state directory and publishes them to Discord over the local IPC
@@ -24,7 +24,7 @@ enum Action {
 /// Parsed command-line arguments.
 struct Args {
     /// ACC tracker state directory.
-    state_dir: PathBuf,
+    state_dir: Option<PathBuf>,
     /// Explicit IPC socket path, if given.
     socket: Option<PathBuf>,
     /// Discord application client id, if given.
@@ -43,11 +43,11 @@ struct Args {
 /// Returns: static usage string.
 fn usage() -> &'static str {
     println!("usage parameters=none");
-    let help = "linux-discord-rich-presence — redacted Discord rich presence from ACC stats (Linux only)\n\
+    let help = "linux-discord-rich-presence — redacted Discord rich presence from Codex usage (Linux only)\n\
      Usage: linux-discord-rich-presence [OPTIONS]\n\
      Options:\n\
-     \x20 --state-dir DIR   ACC tracker state dir (default: $ACC_TRACKER_STATE_DIR or\n\
-     \x20                   $XDG_STATE_HOME/codex-agent-tracker or ~/.local/state/codex-agent-tracker)\n\
+     \x20 --state-dir DIR   Enable optional ACC stats (or set $ACC_TRACKER_STATE_DIR)\n\
+     \x20 DISCORD_CODEX_HOMES supplies colon-separated Codex homes.\n\
      \x20 --socket PATH     Discord IPC socket (default: auto-discover discord-ipc-0..9)\n\
      \x20 --client-id ID    Discord application client id (or $DISCORD_RICH_PRESENCE_CLIENT_ID\n\
      \x20                   or ~/.config/linux-discord-rich-presence/client_id)\n\
@@ -65,20 +65,16 @@ fn usage() -> &'static str {
     help
 }
 
-/// Default ACC tracker state directory.
-///
+/// Resolve an explicitly configured optional tracker path.
 /// Parameters: none.
-/// Returns: env override, XDG state home path, or ~/.local/state fallback.
-fn default_state_dir() -> PathBuf {
+/// Returns: ACC state directory override, if configured.
+fn default_state_dir() -> Option<PathBuf> {
     println!("default_state_dir parameters=none");
-    if let Some(dir) = std::env::var_os("ACC_TRACKER_STATE_DIR") {
-        return PathBuf::from(dir);
-    }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    if let Some(xdg) = std::env::var_os("XDG_STATE_HOME") {
-        return PathBuf::from(xdg).join("codex-agent-tracker");
-    }
-    home.join(".local/state/codex-agent-tracker")
+    let result = std::env::var_os("ACC_TRACKER_STATE_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    println!("default_state_dir return={result:?}");
+    result
 }
 
 /// Resolve the Discord application client id from args, env, or config file.
@@ -137,7 +133,7 @@ fn parse_args(argv: &[String]) -> Result<Action, String> {
                 .ok_or_else(|| format!("missing value for {}", argv[*i - 1]))
         };
         match argv[i].as_str() {
-            "--state-dir" => args.state_dir = PathBuf::from(take(&mut i)?),
+            "--state-dir" => args.state_dir = Some(PathBuf::from(take(&mut i)?)),
             "--socket" => args.socket = Some(PathBuf::from(take(&mut i)?)),
             "--client-id" => args.client_id = Some(take(&mut i)?),
             "--interval" => {
@@ -180,9 +176,17 @@ fn mask_argv(argv: &[String]) -> String {
 /// Parameters: args - parsed CLI arguments; now - current epoch seconds.
 /// Returns: SET_ACTIVITY payload JSON.
 fn build_payload(args: &Args, now: i64) -> serde_json::Value {
-    let stats = acc_stats::load_stats(&args.state_dir, now);
+    println!("build_payload parameters state_dir={:?} now={now}", args.state_dir);
+    let mut stats = args.state_dir.as_deref()
+        .map(|path| acc_stats::load_stats(path, now))
+        .unwrap_or_default();
+    if let Some(tokens) = linux_discord_rich_presence::token_stats::read_codex_tokens(now) {
+        stats.tokens_24h = tokens;
+    }
     let activity = presence::build_activity(&stats, now);
-    presence::build_set_activity(std::process::id(), &activity, &format!("ldrp-{now}"))
+    let result = presence::build_set_activity(std::process::id(), &activity, &format!("ldrp-{now}"));
+    println!("build_payload return={result}");
+    result
 }
 
 /// Publish or clear presence over IPC for --once and setup --test.
@@ -211,10 +215,10 @@ fn run_single(args: &Args) -> i32 {
             return 1;
         }
     };
-    match ipc::run_once(&args.state_dir, &socket, &client_id, now) {
+    match ipc::send_once(&socket, &client_id, &build_payload(args, now)) {
         Ok(payload) => {
             if payload["args"]["activity"].is_null() {
-                println!("No agents running. Discord presence cleared.");
+                println!("No activity to show. Discord presence cleared.");
             }
             println!("run_single return=0 (update sent)");
             0
@@ -324,7 +328,8 @@ fn run_daemon(args: &Args) -> ! {
                 }
             }
             if let Some(connected) = stream.as_mut() {
-                match ipc::publish_activity(connected, &args.state_dir, acc_stats::now_epoch()) {
+                let payload = build_payload(args, acc_stats::now_epoch());
+                match ipc::publish_payload(connected, &payload) {
                     Ok(_) => println!("Discord activity acknowledged"),
                     Err(error) => {
                         eprintln!("Discord update failed: {}", error.replace(id, "[redacted]"));
