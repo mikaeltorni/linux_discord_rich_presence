@@ -6,17 +6,15 @@ rather than in `linux_agent_command_center` or `linux_configuration_setup`.
 
 - All programs here are Rust (the mt_stack language policy); Bash is only
   installer glue and tests for the shared installer framework.
-- The addon depends on ACC (`linux_agent_command_center`): read-only access to the
-  ACC tracker state dir (`ACC_TRACKER_STATE_DIR` or
-  `~/.local/state/codex-agent-tracker`). The installer must detect that
-  prerequisite before acting and may bootstrap only the `agent_tracker` base
-  component through the owning installer; never auto-install on discovery,
-  detect, uninstall or export actions.
-- Redaction contract: published Discord activity contains aggregate
-  24h stats, the current agent count, and the favorite model and effort from
-  ACC’s model status snapshot. Never emit repository/project names or paths,
-  agent kinds, star data or credentials. `tests/presence_pipeline.rs` enforces
-  this against fixture secrets.
+- Use the independent `linux_codex_token_counter_dep` executable for processed
+  Codex totals. Detect the executable before invoking the owner installer for
+  its `token_counter` component. Keep discovery and removal free of auto-installs.
+- ACC statistics are optional and explicitly enabled via `--state-dir` or
+  `ACC_TRACKER_STATE_DIR`. The daemon must be usable without an ACC checkout,
+  installation, tracker state directory, or service.
+- Publish aggregate counts only. Keep project names and paths, agent
+  identities and kinds, star data, and credentials out of the Discord payload.
+  Verify redaction with the CLI and IPC fixture checks.
 - The `startup` component is default-on (systemd user unit enabled at login);
   keep the installer sudo-free in user mode and follow the selected Linux
   desktop deployment policy (no GUI reloads; `systemctl --user` only).
