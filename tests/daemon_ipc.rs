@@ -99,6 +99,7 @@ fn daemon_reuses_the_connection_then_reconnects() {
     let stdout = root.join("stdout");
     let stderr = root.join("stderr");
     let mut child = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"))
+        .env("HOME", &root)
         .args(["--interval", "1", "--client-id", id, "--socket"])
         .arg(&socket)
         .arg("--state-dir")

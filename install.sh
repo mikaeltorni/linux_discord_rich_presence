@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
 # install.sh - Install linux-discord-rich-presence, the redacted Discord rich
-# presence addon for ACC (Agent Command Center) agent activity on Linux.
+# presence for Codex usage on Linux.
 #
-# The core (ldrp_install_core) always runs: it verifies the ACC tracker state
-# prerequisite (bootstrapping only the agent_tracker base component through the
-# owning linux_agent_command_center installer when a sibling checkout exists), builds
-# the Rust daemon, installs the binary to ~/.local/bin, and installs the
-# systemd user unit. The default-on "startup" component then enables and starts
-# that unit so the presence is active from login.
+# The core resolves the shared Codex token collector, builds the daemon,
+# and installs it with its systemd user unit. The default-on startup
+# component enables the service at login.
 #
 # Usage:
 #   bash install.sh                   # interactive component menu (TTY), else defaults

@@ -28,6 +28,7 @@ fn dry_run_prints_redacted_payload_and_makes_no_connections() {
     let status_path = state_dir.join("agent_status_snapshot.json");
     fs::write(&status_path, r#"{"by_note_id":{"a":{"run_active":true}}}"#).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"))
+        .env("HOME", &root)
         .args(["--state-dir", state_dir.to_str().unwrap(), "--dry-run"])
         .output()
         .unwrap();
@@ -46,6 +47,7 @@ fn dry_run_prints_redacted_payload_and_makes_no_connections() {
 
     fs::write(status_path, r#"{"by_note_id":{}}"#).unwrap();
     let idle = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"))
+        .env("HOME", &root)
         .args(["--state-dir", state_dir.to_str().unwrap(), "--dry-run"])
         .output()
         .unwrap();
@@ -61,4 +63,53 @@ fn dry_run_prints_redacted_payload_and_makes_no_connections() {
     assert_eq!(bad.status.code(), Some(2), "unknown args must exit 2");
     let _ = fs::remove_dir_all(&root);
     println!("dry_run_prints_redacted_payload_and_makes_no_connections return=None");
+}
+
+/// Publish real aggregated Codex usage with an absent ACC state directory.
+///
+/// Parameters: none.
+/// Returns: None.
+#[test]
+fn dry_run_reads_multiple_codex_homes_without_acc() {
+    println!("dry_run_reads_multiple_codex_homes_without_acc parameters=none");
+    let root = std::env::temp_dir().join(format!("ldrp-standalone-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let bin = root.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let collector = std::env::var_os("CODEX_TOKEN_COUNTER_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/bin"))
+        .join("linux_codex_token_counter.py");
+    let installed = bin.join("linux_codex_token_counter.py");
+    fs::copy(collector, &installed).unwrap();
+    let now = linux_discord_rich_presence::acc_stats::now_epoch();
+    let homes = [root.join("first"), root.join("second")];
+    for (home, tokens) in homes.iter().zip([13000, 29000]) {
+        let sessions = home.join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let event = serde_json::json!({
+            "timestamp": now - 60,
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {"total_token_usage": {"total_tokens": tokens}}
+            }
+        });
+        fs::write(sessions.join("standalone.jsonl"), event.to_string()).unwrap();
+    }
+    let absent_state = root.join(".local/state/codex-agent-tracker");
+    let output = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"))
+        .env("HOME", &root)
+        .env("DISCORD_CODEX_HOMES", std::env::join_paths(&homes).unwrap())
+        .env_remove("ACC_TRACKER_STATE_DIR")
+        .arg("--dry-run")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("42K tokens"), "stdout: {stdout}");
+    assert!(!stdout.contains("Agents running:"), "stdout: {stdout}");
+    assert!(!absent_state.exists());
+    fs::remove_dir_all(root).unwrap();
+    println!("dry_run_reads_multiple_codex_homes_without_acc return=None");
 }
