@@ -20,7 +20,7 @@ over the trailing 24 hours via local Discord IPC. With zero tokens in the
 window, the standalone mode clears the activity.
 
 ```text
-42K tokens in the past 24 hours
+42K tokens
 ```
 
 By default the daemon queries `~/.codex` and numbered `~/.codex-account-N`
@@ -40,8 +40,14 @@ service to apply it.
 
 ### Optional ACC activity
 
-When tracker files are available, the card includes commits, runtime,
-running-agent count and favorite model. The daemon looks in
+When tracker files are available, the card shows the running-agent count
+first, followed by commits, tokens, total runtime and favourite model.
+
+```text
+1 running | 5 commits | 42K tokens | 50m total runtime | GPT-6.2 Sol as favourite model
+```
+
+The daemon looks in
 `${XDG_STATE_HOME:-$HOME/.local/state}/codex-agent-tracker` by default.
 Use `--state-dir DIR` or `ACC_TRACKER_STATE_DIR` to select another
 location. With no tracker data, the daemon uses the Codex collector alone.
@@ -81,7 +87,7 @@ Run `bash install.sh` for the component menu in a terminal or the default select
 
 ### Set up Discord and test
 
-In the Discord Developer Portal, create an application and copy its Application ID. Upload a Rich Presence image with the asset key `logo` to replace the default app image. Open Discord desktop and enable **Share your activity** in its Activity Privacy settings. [Discord Developer Portal](https://discord.com/developers/applications)
+In the Discord Developer Portal, create an application and copy its Application ID. To show the reporting window in the card title, include it in the application name (for example, **Agent Activity · Past 24 Hours**). Upload a Rich Presence image with the asset key `logo` to replace the default app image. Open Discord desktop and enable **Share your activity** in its Activity Privacy settings. [Discord Developer Portal](https://discord.com/developers/applications)
 
 ```bash
 read -r -s -p 'Discord Application ID: ' discord_app_id
