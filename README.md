@@ -6,35 +6,50 @@
 
 This repository is part of [Mt_stack](https://github.com/mikaeltorni/mt_stack), a collection of independent Linux setup projects.
 
-Linux Discord Rich Presence is a Rust daemon that shows aggregate Agent Command Center activity in Discord over local IPC.
+## Repository dependency
 
-It reads the [Agent Command Center](https://github.com/mikaeltorni/linux_agent_command_center) tracker state.
+The daemon uses the [Linux Codex Token Counter Dependency](https://github.com/mikaeltorni/linux_codex_token_counter_dep)
+to read local Codex usage. The installer reuses the installed collector.
+On a clean install it runs only the dependency's `token_counter` component
+and verifies the result before building the daemon. A sibling checkout, a
+checkout in `~/projects`, or a path set in `CODEX_TOKEN_COUNTER_DIR` works
+offline. Discovery and removal do not install dependencies.
 
-While agents are running, the activity text is sent in this order:
+Linux Discord Rich Presence is a Rust daemon that shows processed tokens
+over the trailing 24 hours via local Discord IPC. With zero tokens in the
+window, the standalone mode clears the activity.
 
 ```text
-Agents running: 3
-687 commits | 700M tokens | 13h01m total runtime | GPT-6.2 Sol (high) as favourite model - in the past 24 hours
+42K tokens in the past 24 hours
 ```
 
-| Field | ACC data |
-| --- | --- |
-| Agents running | Count of agents in the `RUNNING` phase in `agent_status_snapshot.json`. Older rows without a phase use the active flags. The status-bar total is a fallback when this snapshot is unavailable. |
-| Commits and tokens | Calendar-day totals from `daily_activity.json` and `daily_token_usage.json` for the UTC days that intersect the trailing 24 hours. |
-| Runtime | All-agent local-day totals from `daily_activity.json` as shown by AFK, with sampled agent seconds as a fallback. The portion of a previous day within the trailing window is estimated from its daily total. |
-| Favorite | Most common model among snapshot agents with activity in the trailing 24 hours in `model_status_bar.json`, followed by the most common recorded effort for that model when available. |
+By default the collector reads `CODEX_HOME` or `~/.codex`. Set
+`DISCORD_CODEX_HOMES` to choose one or more Codex homes. Use absolute paths
+separated by colons. Each home contains its own `sessions/` directory.
 
-The running count has its own field so it stays visible in the compact card. The second field separates the four metrics with pipes. Tokens use the AFK display’s precision. Project and repository names and paths, agent identities and kinds, star data, and credentials stay private.
+```bash
+DISCORD_CODEX_HOMES="$HOME/.codex:$HOME/.codex-account-2" linux-discord-rich-presence --dry-run
+```
 
-## Repository dependency: ACC (agent_command_center)
+For the systemd user service, set `Environment=DISCORD_CODEX_HOMES=...`
+in a `[Service]` drop-in using
+`systemctl --user edit linux-discord-rich-presence.service`. Restart the
+service to apply it.
 
-This addon **depends on ACC** and inherits its data from the ACC tracker state directory (`~/.local/state/codex-agent-tracker`, overridable with `ACC_TRACKER_STATE_DIR`). The installer detects the actual prerequisite before acting:
+### Optional ACC activity
 
-- If the ACC state dir exists (ACC installed), the dependent installs normally and reuses it.
-- If it is missing but a sibling `linux_agent_command_center` checkout exists, the installer runs only the required base component through the owning installer (`bash ../linux_agent_command_center/install.sh --select agent_tracker`), verifies the state dir afterwards, and then applies this addon.
-- If the base cannot be produced (no ACC checkout and no state), dependent actions stop with an error naming the prerequisite. Discovery, `--detect`, `--uninstall` and `--export-selection` never auto-install anything.
+You can add commits, runtime, running-agent count and favorite model to
+the card by passing `--state-dir DIR` or setting `ACC_TRACKER_STATE_DIR`.
+For a standard ACC install, point it at
+`${XDG_STATE_HOME:-$HOME/.local/state}/codex-agent-tracker`. Without that
+opt-in, the daemon works with the Codex collector alone.
 
-On a clean machine, install ACC first, then this repository. Set `AGENT_COMMAND_CENTER_DIR` to use an explicit ACC checkout. The same dependency path applies to CLI, aggregate-menu and single-owner configuration actions.
+ACC mode clears the card when the tracker reports zero running agents.
+Its commit count comes from the daily activity file, and its total runtime
+uses the AFK tracker or sampled agent seconds. When the collector is
+unavailable, ACC mode can use the tracker’s older daily token totals.
+Project and repository names and paths, agent identities, star data, and
+credentials stay out of the presence payload.
 
 ## Quickstart
 
@@ -73,9 +88,9 @@ linux-discord-rich-presence setup "$discord_app_id" --test
 unset discord_app_id
 ```
 
-`setup CLIENT_ID` validates the 17–20 digit ID and atomically saves it with mode `0600` under `${XDG_CONFIG_HOME:-$HOME/.config}/linux-discord-rich-presence/client_id`. It enables and starts the systemd user service and enables lingering so the user manager runs from boot and stays up after logout. Systemd restarts the daemon after an unexpected exit. The daemon waits for Discord and reconnects when the socket closes. It clears the activity on the next refresh after the last agent stops and publishes it again when an agent starts.
+`setup CLIENT_ID` validates the 17–20 digit ID and atomically saves it with mode `0600` under `${XDG_CONFIG_HOME:-$HOME/.config}/linux-discord-rich-presence/client_id`. It enables and starts the systemd user service and enables lingering so the user manager runs from boot and stays up after logout. Systemd restarts the daemon after an unexpected exit. The daemon waits for Discord and reconnects when the socket closes. Each refresh publishes or clears activity using the selected data sources.
 
-Add `--test` for a one-shot update that checks Discord's acknowledgment. Both `setup CLIENT_ID --test` and `--once` request an activity clear when zero agents are running. If Discord is closed or rejects the update, the test exits with an error and the saved service configuration remains available. Check the service and retry with `--once` when Discord is running.
+Add `--test` for a one-shot update that checks Discord's acknowledgment. Both `setup CLIENT_ID --test` and `--once` send the same activity or clear request as the daemon. If Discord is closed or rejects the update, the test exits with an error and the saved service configuration remains available. Check the service and retry with `--once` when Discord is running.
 
 ```bash
 systemctl --user status linux-discord-rich-presence.service
@@ -92,8 +107,8 @@ To stop automatic publishing, run `bash install.sh --uninstall startup`. Lingeri
 ```bash
 linux-discord-rich-presence                 # run in the foreground
 linux-discord-rich-presence --once          # require one acknowledged update
-linux-discord-rich-presence --dry-run       # preview the JSON (activity: null when idle)
-linux-discord-rich-presence --state-dir DIR # override the ACC tracker directory
+linux-discord-rich-presence --dry-run       # preview the redacted JSON
+linux-discord-rich-presence --state-dir DIR # enable optional ACC metrics
 linux-discord-rich-presence --socket PATH   # use a specific Discord IPC socket
 linux-discord-rich-presence --interval 30   # set refresh seconds (default 15)
 linux-discord-rich-presence --client-id ID  # override the ID for this invocation
@@ -101,14 +116,17 @@ linux-discord-rich-presence --help          # also -h
 linux-discord-rich-presence --version       # also -V
 ```
 
-The daemon resolves the ID from `--client-id`, `DISCORD_RICH_PRESENCE_CLIENT_ID`, then the setup file. The ACC directory defaults to `$ACC_TRACKER_STATE_DIR`, then `$XDG_STATE_HOME/codex-agent-tracker`, then `~/.local/state/codex-agent-tracker`. Socket discovery checks `discord-ipc-0..9` under `$XDG_RUNTIME_DIR` (or `/run/user/<uid>`), its `snap.*` subdirectories, and `/tmp`.
+The daemon resolves the ID from `--client-id`, `DISCORD_RICH_PRESENCE_CLIENT_ID`, then the setup file. The optional ACC directory resolves from `--state-dir` or `ACC_TRACKER_STATE_DIR`. Socket discovery checks `discord-ipc-0..9` under `$XDG_RUNTIME_DIR` (or `/run/user/<uid>`), its `snap.*` subdirectories, and `/tmp`.
 
 ## Development
 
 ```bash
-cargo test                 # unit + mock-IPC-socket integration tests
-bash tests/install_cli.sh  # installer CLI contract (isolated HOME, side-effect-free modes)
+cargo test                   # unit and mock IPC tests using the installed collector
+bash tests/install_cli.sh    # discovery and invalid installer argument checks
+bash tests/counter_checkout.sh # clean and repeated dependency installation
 ```
+
+Set `CODEX_TOKEN_COUNTER_DIR` to test against a collector source checkout.
 
 All programs in this stack are written in Rust unless otherwise mentioned (see the mt_stack language policy); Bash remains only for the installer glue required by the shared installer framework.
 
@@ -120,8 +138,8 @@ See `MIGRATION.md` in mt_stack for the registry status of this project.
 
 ### What does the Discord presence show?
 
-It summarizes Agent Command Center activity, including token counts, runtime,
-and commits over the last 24 hours, plus the number of active agents.
+It shows Codex processed tokens over the last 24 hours. An explicitly
+configured ACC tracker adds optional activity metrics.
 
 ### Does it share project names or credentials?
 
@@ -135,13 +153,13 @@ The catalog query does not start the service.
 
 ### What do I need to display the activity?
 
-Set up Agent Command Center, run the daemon as a desktop user, and configure
-your Discord application ID. Enable activity sharing in the Discord desktop app.
+Install the daemon and its token counter dependency as your desktop user.
+Configure your Discord application ID and enable activity sharing in Discord.
 
 ### Where does it read the activity data?
 
-It reads Agent Command Center's tracker state. Set `ACC_TRACKER_STATE_DIR`
-when that state is stored somewhere other than the default directory.
+The counter reads each configured Codex home's `sessions/` directory.
+Use `DISCORD_CODEX_HOMES` to include additional instances.
 
 ## License
 
