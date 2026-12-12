@@ -140,8 +140,8 @@ See `MIGRATION.md` in mt_stack for the registry status of this project.
 
 ### What does the Discord presence show?
 
-It shows Codex processed tokens over the last 24 hours. An explicitly
-configured ACC tracker adds optional activity metrics.
+It shows Codex processed tokens over the last 24 hours. When ACC tracker
+files are available, the card includes additional activity metrics.
 
 ### Does it share project names or credentials?
 
