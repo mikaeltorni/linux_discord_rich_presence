@@ -54,7 +54,7 @@ fn dry_run_prints_redacted_payload_and_makes_no_connections() {
     assert!(idle.status.success());
     let stdout = String::from_utf8_lossy(&idle.stdout);
     assert!(stdout.contains(r#""activity": null"#), "stdout: {stdout}");
-    assert!(!stdout.contains("Agents running: 0"), "stdout: {stdout}");
+    assert!(!stdout.contains("0 running |"), "stdout: {stdout}");
 
     let bad = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"))
         .args(["--bogus-flag"])
@@ -108,7 +108,7 @@ fn dry_run_reads_multiple_codex_homes_without_acc() {
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("42K tokens"), "stdout: {stdout}");
-    assert!(!stdout.contains("Agents running:"), "stdout: {stdout}");
+    assert!(!stdout.contains(" running |"), "stdout: {stdout}");
     assert!(!absent_state.exists());
     fs::remove_dir_all(root).unwrap();
     println!("dry_run_reads_multiple_codex_homes_without_acc return=None");
@@ -169,7 +169,7 @@ fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
     let output = command.output().unwrap();
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    for expected in ["42K tokens", "Agents running: 1", "3 commits", "15m total runtime", "Fixture Model as favourite model"] {
+    for expected in ["42K tokens", "1 running", "3 commits", "15m total runtime", "Fixture Model as favourite model"] {
         assert!(stdout.contains(expected), "missing {expected:?} in stdout: {stdout}");
     }
 
@@ -178,21 +178,24 @@ fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
     fs::rename(&tracker, xdg.join("codex-agent-tracker")).unwrap();
     let xdg_output = command.env("XDG_STATE_HOME", &xdg).output().unwrap();
     assert!(xdg_output.status.success());
-    assert!(String::from_utf8_lossy(&xdg_output.stdout).contains("Agents running: 1"));
+    assert!(String::from_utf8_lossy(&xdg_output.stdout).contains("1 running"));
 
     let standalone = command
         .env("ACC_TRACKER_STATE_DIR", root.join("missing-tracker"))
         .output().unwrap();
     assert!(standalone.status.success());
-    assert!(String::from_utf8_lossy(&standalone.stdout).contains("42K tokens in the past 24 hours"));
+    assert!(String::from_utf8_lossy(&standalone.stdout).contains("42K tokens"));
+    assert!(!String::from_utf8_lossy(&standalone.stdout).contains("in the past 24 hours"));
 
     let single = command.env("CODEX_HOME", root.join(".codex")).output().unwrap();
     assert!(single.status.success());
-    assert!(String::from_utf8_lossy(&single.stdout).contains("13K tokens in the past 24 hours"));
+    assert!(String::from_utf8_lossy(&single.stdout).contains("13K tokens"));
+    assert!(!String::from_utf8_lossy(&single.stdout).contains("in the past 24 hours"));
 
     let explicit = command.env("DISCORD_CODEX_HOMES", root.join(".codex-account-2")).output().unwrap();
     assert!(explicit.status.success());
-    assert!(String::from_utf8_lossy(&explicit.stdout).contains("29K tokens in the past 24 hours"));
+    assert!(String::from_utf8_lossy(&explicit.stdout).contains("29K tokens"));
+    assert!(!String::from_utf8_lossy(&explicit.stdout).contains("in the past 24 hours"));
     fs::remove_dir_all(root).unwrap();
     println!("dry_run_discovers_tracker_metrics_and_numbered_codex_homes return=None");
 }

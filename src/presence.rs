@@ -86,7 +86,7 @@ pub fn build_activity(stats: &Stats, now: i64) -> Value {
     println!("build_activity parameters stats={stats:?} now={now}");
     if !stats.agent_count_known && stats.agents_running == 0 && stats.tokens_24h > 0 {
         let activity = json!({
-            "details": format!("{} tokens in the past 24 hours", fmt_tokens(stats.tokens_24h)),
+            "details": format!("{} tokens", fmt_tokens(stats.tokens_24h)),
             "assets": { "large_image": LARGE_IMAGE, "large_text": LARGE_TEXT },
             "instance": false
         });
@@ -97,9 +97,9 @@ pub fn build_activity(stats: &Stats, now: i64) -> Value {
         println!("build_activity return=null");
         return Value::Null;
     }
-    let details = format!("Agents running: {}", stats.agents_running);
     let summary = format!(
-        "{} commits | {} tokens | {} total runtime | ",
+        "{} running | {} commits | {} tokens | {} total runtime | ",
+        stats.agents_running,
         stats.commits_24h,
         fmt_tokens(stats.tokens_24h),
         fmt_duration(stats.runtime_24h_secs)
@@ -114,15 +114,14 @@ pub fn build_activity(stats: &Stats, now: i64) -> Value {
         ),
         None => ("Unavailable", String::new()),
     };
-    let suffix = " as favourite model - in the past 24 hours";
+    let suffix = " as favourite model";
     let name = truncate_field(
         name.to_owned(),
         MAX_FIELD_LEN.saturating_sub(summary.len() + effort.len() + suffix.len()),
     );
-    let state = clamp_field(format!("{summary}{name}{effort}{suffix}"));
+    let details = clamp_field(format!("{summary}{name}{effort}{suffix}"));
     let activity = json!({
         "details": details,
-        "state": state,
         "assets": { "large_image": LARGE_IMAGE, "large_text": LARGE_TEXT },
         "instance": false
     });
@@ -185,14 +184,12 @@ mod tests {
         };
         let now = 1_800_000_000;
         let activity = build_activity(&stats, now);
-        assert_eq!(activity["details"], "Agents running: 2");
         assert_eq!(
-            activity["state"],
-            "5 commits | 2K tokens | 50m total runtime | GPT-6.2 Sol as favourite model - in the past 24 hours"
+            activity["details"],
+            "2 running | 5 commits | 2K tokens | 50m total runtime | GPT-6.2 Sol as favourite model"
         );
         assert!(activity.get("timestamps").is_none());
         assert!(activity["details"].as_str().unwrap().chars().count() <= MAX_FIELD_LEN);
-        assert!(activity["state"].as_str().unwrap().chars().count() <= MAX_FIELD_LEN);
         println!("activity_without_known_effort return=None");
     }
 
@@ -210,16 +207,16 @@ mod tests {
             agent_count_known: true,
             agents_running: 1,
             favorite_model: Some(crate::acc_stats::FavoriteModel {
-                name: "é".repeat(24),
+                name: "é".repeat(80),
                 effort: Some("high".to_owned()),
             }),
         };
         let activity = build_activity(&stats, 1_800_000_000);
-        let state = activity["state"].as_str().unwrap();
-        assert_eq!(activity["details"], "Agents running: 1");
-        assert_eq!(state.split(" | ").count(), 4);
-        assert!(state.len() <= MAX_FIELD_LEN);
-        assert!(state.contains(" (high)"));
+        let details = activity["details"].as_str().unwrap();
+        assert!(details.starts_with("1 running | "));
+        assert_eq!(details.split(" | ").count(), 5);
+        assert!(details.len() <= MAX_FIELD_LEN);
+        assert!(details.ends_with(" (high) as favourite model"));
         println!("long_model_preserves_effort return=None");
     }
 
