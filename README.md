@@ -23,9 +23,11 @@ window, the standalone mode clears the activity.
 42K tokens in the past 24 hours
 ```
 
-By default the collector reads `CODEX_HOME` or `~/.codex`. Set
-`DISCORD_CODEX_HOMES` to choose one or more Codex homes. Use absolute paths
-separated by colons. Each home contains its own `sessions/` directory.
+By default the daemon queries `~/.codex` and numbered `~/.codex-account-N`
+homes. Set `CODEX_HOME` to select one home or `DISCORD_CODEX_HOMES` to
+select one or more homes using colon-separated absolute paths.
+`DISCORD_CODEX_HOMES` takes precedence. Each home contains a `sessions/`
+directory.
 
 ```bash
 DISCORD_CODEX_HOMES="$HOME/.codex:$HOME/.codex-account-2" linux-discord-rich-presence --dry-run
@@ -38,11 +40,11 @@ service to apply it.
 
 ### Optional ACC activity
 
-You can add commits, runtime, running-agent count and favorite model to
-the card by passing `--state-dir DIR` or setting `ACC_TRACKER_STATE_DIR`.
-For a standard ACC install, point it at
-`${XDG_STATE_HOME:-$HOME/.local/state}/codex-agent-tracker`. Without that
-opt-in, the daemon works with the Codex collector alone.
+When tracker files are available, the card includes commits, runtime,
+running-agent count and favorite model. The daemon looks in
+`${XDG_STATE_HOME:-$HOME/.local/state}/codex-agent-tracker` by default.
+Use `--state-dir DIR` or `ACC_TRACKER_STATE_DIR` to select another
+location. With no tracker data, the daemon uses the Codex collector alone.
 
 ACC mode clears the card when the tracker reports zero running agents.
 Its commit count comes from the daily activity file, and its total runtime
@@ -108,7 +110,7 @@ To stop automatic publishing, run `bash install.sh --uninstall startup`. Lingeri
 linux-discord-rich-presence                 # run in the foreground
 linux-discord-rich-presence --once          # require one acknowledged update
 linux-discord-rich-presence --dry-run       # preview the redacted JSON
-linux-discord-rich-presence --state-dir DIR # enable optional ACC metrics
+linux-discord-rich-presence --state-dir DIR # override the optional ACC state path
 linux-discord-rich-presence --socket PATH   # use a specific Discord IPC socket
 linux-discord-rich-presence --interval 30   # set refresh seconds (default 15)
 linux-discord-rich-presence --client-id ID  # override the ID for this invocation
@@ -116,7 +118,7 @@ linux-discord-rich-presence --help          # also -h
 linux-discord-rich-presence --version       # also -V
 ```
 
-The daemon resolves the ID from `--client-id`, `DISCORD_RICH_PRESENCE_CLIENT_ID`, then the setup file. The optional ACC directory resolves from `--state-dir` or `ACC_TRACKER_STATE_DIR`. Socket discovery checks `discord-ipc-0..9` under `$XDG_RUNTIME_DIR` (or `/run/user/<uid>`), its `snap.*` subdirectories, and `/tmp`.
+The daemon resolves the ID from `--client-id`, `DISCORD_RICH_PRESENCE_CLIENT_ID`, then the setup file. The optional ACC path resolves from `--state-dir`, `ACC_TRACKER_STATE_DIR`, then the standard tracker location. Socket discovery checks `discord-ipc-0..9` under `$XDG_RUNTIME_DIR` (or `/run/user/<uid>`), its `snap.*` subdirectories, and `/tmp`.
 
 ## Development
 
@@ -159,7 +161,7 @@ Configure your Discord application ID and enable activity sharing in Discord.
 ### Where does it read the activity data?
 
 The counter reads each configured Codex home's `sessions/` directory.
-Use `DISCORD_CODEX_HOMES` to include additional instances.
+Use `DISCORD_CODEX_HOMES` to select instances outside the default locations.
 
 ## License
 

@@ -9,8 +9,9 @@ rather than in `linux_agent_command_center` or `linux_configuration_setup`.
 - Use the independent `linux_codex_token_counter_dep` executable for processed
   Codex totals. Detect the executable before invoking the owner installer for
   its `token_counter` component. Keep discovery and removal free of auto-installs.
-- ACC statistics are optional and explicitly enabled via `--state-dir` or
-  `ACC_TRACKER_STATE_DIR`. The daemon must be usable without an ACC checkout,
+- ACC statistics are optional and read automatically from the standard state
+  directory when available. `--state-dir` and `ACC_TRACKER_STATE_DIR` override
+  that directory. The daemon must be usable without an ACC checkout,
   installation, tracker state directory, or service.
 - Publish aggregate counts only. Keep project names and paths, agent
   identities and kinds, star data, and credentials out of the Discord payload.
