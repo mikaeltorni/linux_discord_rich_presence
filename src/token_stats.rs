@@ -48,21 +48,37 @@ fn codex_homes(home: &Path) -> Vec<PathBuf> {
 /// Returns: processed token count, or None if the collector is unavailable.
 pub fn read_codex_tokens(now: i64) -> Option<u64> {
     println!("read_codex_tokens parameters now={now}");
+    let result = read_counter(now, None);
+    println!("read_codex_tokens return={result:?}");
+    result
+}
+
+/// Run one aggregate query without forwarding local collector diagnostics.
+/// Parameters: now - right bound in epoch seconds, activity - optional ACC snapshot for Git mode.
+/// Returns: matching count, including zero, or None if the query is unavailable.
+pub(crate) fn read_counter(now: i64, activity: Option<&Path>) -> Option<u64> {
+    println!("read_counter parameters now={now} activity={activity:?}");
     let result = env::var_os("HOME").and_then(|home| {
         let home = PathBuf::from(home);
         let collector = home.join(".local/bin/linux_codex_token_counter.py");
         let mut command = Command::new(collector);
         command.arg("--now").arg(now.to_string()).stderr(Stdio::null());
-        for path in codex_homes(&home) {
-            command.arg("--codex-home").arg(path);
-        }
+        let key = if let Some(path) = activity {
+            command.arg("--commit-activity").arg(path);
+            "commits"
+        } else {
+            for path in codex_homes(&home) {
+                command.arg("--codex-home").arg(path);
+            }
+            "processed_tokens"
+        };
         let output = command.output().ok()?;
         if !output.status.success() {
             return None;
         }
         let document: Value = serde_json::from_slice(&output.stdout).ok()?;
-        document["processed_tokens"].as_u64()
+        document[key].as_u64()
     });
-    println!("read_codex_tokens return={result:?}");
+    println!("read_counter return={result:?}");
     result
 }

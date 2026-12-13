@@ -41,8 +41,8 @@ fn write_fixture_state(dir: &Path, now: i64) {
     )
     .unwrap();
     let mut commits = serde_json::Map::new();
-    commits.insert(today.clone(), 3.into());
-    commits.insert(yesterday.clone(), 2.into());
+    commits.insert("2026-12-04".to_owned(), 3.into());
+    commits.insert("2026-12-03".to_owned(), 2.into());
     commits.insert(old.clone(), 77.into());
     let mut stars = serde_json::Map::new();
     stars.insert(old.clone(), 5.into());
@@ -59,7 +59,7 @@ fn write_fixture_state(dir: &Path, now: i64) {
     let mut doc = serde_json::Map::new();
     doc.insert("daily".to_string(), daily.into());
     doc.insert(
-        "projects".to_string(),
+        "aliases".to_string(),
         serde_json::json!({ "/home/mk/projects/secret_project": {} }),
     );
     fs::write(dir.join("daily_activity.json"), serde_json::Value::Object(doc).to_string()).unwrap();
@@ -144,7 +144,9 @@ fn mock_discord(socket: &Path, tx: mpsc::Sender<String>) -> thread::JoinHandle<(
 #[test]
 fn end_to_end_payload_is_redacted_and_correct() {
     println!("end_to_end_payload_is_redacted_and_correct parameters=none");
-    let now = date::parse_date_key("2026-12-04").unwrap() + 12 * 3600;
+    let now = chrono::TimeZone::with_ymd_and_hms(&chrono::Local, 2026, 12, 4, 12, 0, 0)
+        .unwrap()
+        .timestamp();
     let root: PathBuf = std::env::temp_dir().join(format!("ldrp-e2e-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let state_dir = root.join("state");
@@ -165,7 +167,7 @@ fn end_to_end_payload_is_redacted_and_correct() {
     let activity = &payload["args"]["activity"];
     assert_eq!(
         activity["details"],
-        "2 running | 5 commits | 670M tokens | 2h30m total runtime | GPT-6.2 Sol (high) as favourite model"
+        "2 running | 4 commits | 670M tokens | 2h30m total runtime | GPT-6.2 Sol (high) as favourite model"
     );
     assert!(activity.get("timestamps").is_none());
     assert!(activity.get("state").is_none());

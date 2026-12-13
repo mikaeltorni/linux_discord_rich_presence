@@ -149,7 +149,7 @@ fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
     fs::write(tracker.join("agent_status_snapshot.json"), r#"{"by_note_id":{"a":{"phase":"RUNNING"}}}"#).unwrap();
     let daily = serde_json::json!({
         "daily": {
-            "commits": { now.format("%F").to_string(): 3 },
+            "commits": { now.with_timezone(&chrono::Local).format("%F").to_string(): 3 },
             "runtime": { now.with_timezone(&chrono::Local).format("%F").to_string(): {"seconds": 900} }
         }
     });
@@ -198,4 +198,59 @@ fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
     assert!(!String::from_utf8_lossy(&explicit.stdout).contains("in the past 24 hours"));
     fs::remove_dir_all(root).unwrap();
     println!("dry_run_discovers_tracker_metrics_and_numbered_codex_homes return=None");
+}
+
+/// Verify Git history overrides inflated daily totals, including exact zero.
+/// Parameters: none.
+/// Returns: None.
+#[test]
+fn dry_run_counts_rolling_project_commits() {
+    println!("dry_run_counts_rolling_project_commits parameters=none");
+    let root = std::env::temp_dir().join(format!("ldrp-commits-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let bin = root.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let collector = std::env::var_os("CODEX_TOKEN_COUNTER_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/bin"))
+        .join("linux_codex_token_counter.py");
+    fs::copy(collector, bin.join("linux_codex_token_counter.py")).unwrap();
+    let repo = root.join("private-checkout");
+    assert!(Command::new("git").args(["init", "-q"]).arg(&repo).status().unwrap().success());
+    let now = chrono::Utc::now();
+    let today = now.format("%F").to_string();
+    let yesterday = (now - chrono::Duration::days(1)).format("%F").to_string();
+    let activity = serde_json::json!({
+        "projects": {repo.to_str().unwrap(): {}},
+        "daily": {"commits": {today: 34, yesterday: 425}}
+    });
+    fs::write(root.join("daily_activity.json"), activity.to_string()).unwrap();
+    fs::write(root.join("agent_status_snapshot.json"), r#"{"by_note_id":{"a":{"phase":"RUNNING"}}}"#).unwrap();
+    assert!(Command::new("git")
+        .current_dir(&repo)
+        .args(["config", "user.email", "me@example.org"])
+        .status().unwrap().success());
+    for (age, expected) in [(90_000, "| 0 commits |"), (60, "| 1 commits |")] {
+        let stamp = format!("@{} +0000", now.timestamp() - age);
+        assert!(Command::new("git")
+            .current_dir(&repo)
+            .args(["commit", "--allow-empty", "-qm", "fixture"])
+            .env("GIT_AUTHOR_NAME", "Fixture")
+            .env("GIT_COMMITTER_NAME", "Fixture")
+            .env("GIT_COMMITTER_DATE", stamp)
+            .status().unwrap().success());
+        let output = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"))
+            .env("HOME", &root)
+            .env_remove("CODEX_HOME")
+            .env_remove("DISCORD_CODEX_HOMES")
+            .args(["--dry-run", "--state-dir"]).arg(&root)
+            .output().unwrap();
+        assert!(output.status.success());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let details = stdout.lines().find(|line| line.trim_start().starts_with("\"details\"")).unwrap();
+        assert!(details.contains(expected), "{details}");
+        assert!(!stdout.contains("private-checkout"));
+    }
+    fs::remove_dir_all(root).unwrap();
+    println!("dry_run_counts_rolling_project_commits return=None");
 }
