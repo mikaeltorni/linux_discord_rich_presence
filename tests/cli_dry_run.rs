@@ -254,3 +254,27 @@ fn dry_run_counts_rolling_project_commits() {
     fs::remove_dir_all(root).unwrap();
     println!("dry_run_counts_rolling_project_commits return=None");
 }
+
+/// Keep Discord synchronized with AFK between scans and reject stale snapshots.
+/// Parameters: none.
+/// Returns: None.
+#[test]
+fn shared_local_count_survives_between_refreshes() {
+    println!("shared_local_count_survives_between_refreshes parameters=none");
+    let root = std::env::temp_dir().join(format!("ldrp-refresh-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let now = chrono::TimeZone::with_ymd_and_hms(&chrono::Local, 2026, 12, 13, 12, 0, 0)
+        .unwrap();
+    for (age, count, expected) in [(0, 0, 0), (360, 72, 72), (361, 72, 74), (-1, 72, 74)] {
+        let snapshot = serde_json::json!({
+            "updated_at": (now - chrono::Duration::seconds(age)).to_rfc3339(),
+            "commits_24h": count,
+            "daily": {"commits": {"2026-12-13": 74}}
+        });
+        fs::write(root.join("daily_activity.json"), snapshot.to_string()).unwrap();
+        let stats = linux_discord_rich_presence::acc_stats::load_stats(&root, now.timestamp());
+        assert_eq!(stats.commits_24h, expected, "age={age}");
+    }
+    fs::remove_dir_all(root).unwrap();
+    println!("shared_local_count_survives_between_refreshes return=None");
+}

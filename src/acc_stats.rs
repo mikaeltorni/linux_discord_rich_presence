@@ -5,7 +5,7 @@
 //! - `daily_token_usage.json` — processed tokens per calendar day.
 //! - `daily_agent_runtime.json` — agent runtime coverage intervals (epoch
 //!   seconds) plus per-day seconds per harness.
-//! - `daily_activity.json` — project roots for the collector and daily fallback counts.
+//! - `daily_activity.json` — shared rolling commits, local roots and daily fallback counts.
 //! - `agent_status_snapshot.json` — per-agent run/turn flags (only counted).
 //! - `model_status_bar.json` — fallback running totals and recent model/effort pairs.
 
@@ -182,7 +182,17 @@ fn activity_day_weight(day: &str, now: i64) -> f64 {
     weight
 }
 
-/// Query project history, estimating from day totals only for legacy installations.
+/// Accept the AFK count for one five-minute publication cycle plus scan time.
+/// Parameters: observed - snapshot epoch seconds; now - query epoch seconds.
+/// Returns: true for a current snapshot, including the publication second.
+fn current_activity(observed: i64, now: i64) -> bool {
+    println!("current_activity parameters observed={observed} now={now}");
+    let result = (0..=360).contains(&now.saturating_sub(observed));
+    println!("current_activity return={result}");
+    result
+}
+
+/// Prefer the shared AFK snapshot, then query Git or estimate from legacy day totals.
 ///
 /// Parameters: state_dir - ACC tracker state directory; now - epoch seconds.
 /// Returns: distinct commits or the prorated daily estimate.
@@ -190,9 +200,16 @@ fn read_commits(state_dir: &Path, now: i64) -> u64 {
     println!("read_commits parameters state_dir={state_dir:?} now={now}");
     let path = state_dir.join("daily_activity.json");
     let doc = read_json(&path).unwrap_or_default();
-    let exact = doc["projects"]
-        .as_object()
-        .and_then(|_| crate::token_stats::read_counter(now, Some(&path)));
+    let shared = doc["updated_at"]
+        .as_str()
+        .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
+        .filter(|stamp| current_activity(stamp.timestamp(), now))
+        .and_then(|_| doc["commits_24h"].as_u64());
+    let exact = shared.or_else(|| {
+        doc["projects"]
+            .as_object()
+            .and_then(|_| crate::token_stats::read_counter(now, Some(&path)))
+    });
     let result = exact.unwrap_or_else(|| {
         doc["daily"]["commits"]
             .as_object()
