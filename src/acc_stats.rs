@@ -5,8 +5,7 @@
 //! - `daily_token_usage.json` — processed tokens per calendar day.
 //! - `daily_agent_runtime.json` — agent runtime coverage intervals (epoch
 //!   seconds) plus per-day seconds per harness.
-//! - `daily_activity.json` — commits per day (star data is deliberately never
-//!   read) and per-project maps (never read).
+//! - `daily_activity.json` — project roots for the collector and daily fallback counts.
 //! - `agent_status_snapshot.json` — per-agent run/turn flags (only counted).
 //! - `model_status_bar.json` — fallback running totals and recent model/effort pairs.
 
@@ -152,18 +151,18 @@ fn read_runtime(state_dir: &Path, now: i64) -> f64 {
             let seconds = kinds.as_object()?.values().filter_map(Value::as_f64).sum();
             Some((day, Some(seconds)))
         }))
-        .filter_map(|(day, seconds)| Some(seconds?.max(0.0) * runtime_day_weight(day, now)))
+        .filter_map(|(day, seconds)| Some(seconds?.max(0.0) * activity_day_weight(day, now)))
         .sum();
     println!("read_runtime return={total}");
     total
 }
 
-/// Find the share of a local day's recorded runtime eligible for the window.
+/// Find the share of a local day's recorded activity eligible for the window.
 ///
 /// Parameters: day - ACC local calendar date; now - current epoch seconds.
 /// Returns: a fraction from zero to one. Today's totals are already elapsed.
-fn runtime_day_weight(day: &str, now: i64) -> f64 {
-    println!("runtime_day_weight parameters day={day} now={now}");
+fn activity_day_weight(day: &str, now: i64) -> f64 {
+    println!("activity_day_weight parameters day={day} now={now}");
     use chrono::{Local, NaiveDate, TimeZone};
     let bounds = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok().and_then(|date| {
         let start = Local.from_local_datetime(&date.and_hms_opt(0, 0, 0)?).earliest()?;
@@ -179,24 +178,30 @@ fn runtime_day_weight(day: &str, now: i64) -> f64 {
         let overlap = (recorded_end - start.max(now - WINDOW_SECS)).max(0);
         overlap as f64 / recorded_length as f64
     });
-    println!("runtime_day_weight return={weight}");
+    println!("activity_day_weight return={weight}");
     weight
 }
 
-/// Commits in the last 24 hours. Star counters and per-project maps in
-/// `daily_activity.json` are deliberately never read.
+/// Query project history, estimating from day totals only for legacy installations.
 ///
 /// Parameters: state_dir - ACC tracker state directory; now - epoch seconds.
-/// Returns: commit count for in-window days.
+/// Returns: distinct commits or the prorated daily estimate.
 fn read_commits(state_dir: &Path, now: i64) -> u64 {
     println!("read_commits parameters state_dir={state_dir:?} now={now}");
-    let doc = read_json(&state_dir.join("daily_activity.json"));
-    let result = sum_daily_map(
-        doc.as_ref()
-            .and_then(|v| v.get("daily"))
-            .and_then(|d| d.get("commits")),
-        now,
-    );
+    let path = state_dir.join("daily_activity.json");
+    let doc = read_json(&path).unwrap_or_default();
+    let exact = doc["projects"]
+        .as_object()
+        .and_then(|_| crate::token_stats::read_counter(now, Some(&path)));
+    let result = exact.unwrap_or_else(|| {
+        doc["daily"]["commits"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(day, count)| Some(count.as_u64()? as f64 * activity_day_weight(day, now)))
+            .sum::<f64>()
+            .round() as u64
+    });
     println!("read_commits return={result}");
     result
 }
@@ -372,8 +377,8 @@ mod tests {
         )
         .unwrap();
         let mut commits = serde_json::Map::new();
-        commits.insert(today.clone(), 3.into());
-        commits.insert(yesterday.clone(), 2.into());
+        commits.insert("2026-12-04".to_owned(), 3.into());
+        commits.insert("2026-12-03".to_owned(), 2.into());
         commits.insert(old.clone(), 77.into());
         let mut tokens = serde_json::Map::new();
         tokens.insert(today.clone(), 1000.into());
@@ -390,7 +395,7 @@ mod tests {
         doc.insert("updated_at".to_string(), "x".into());
         doc.insert("daily".to_string(), daily.into());
         doc.insert(
-            "projects".to_string(),
+            "aliases".to_string(),
             serde_json::json!({ "/home/mk/projects/secret_project": { "commits": 3 } }),
         );
         fs::write(dir.join("daily_activity.json"), Value::Object(doc).to_string()).unwrap();
@@ -431,7 +436,8 @@ mod tests {
     #[test]
     fn loads_redacted_aggregates_for_window() {
         println!("loads_redacted_aggregates_for_window parameters=none");
-        let now = date::parse_date_key("2026-12-04").unwrap() + 12 * 3600;
+        let now = chrono::TimeZone::with_ymd_and_hms(&chrono::Local, 2026, 12, 4, 12, 0, 0)
+            .unwrap().timestamp();
         let dir = std::env::temp_dir().join(format!("ldrp-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -439,7 +445,7 @@ mod tests {
         let stats = load_stats(&dir, now);
         assert_eq!(stats.tokens_24h, 1500); // today + yesterday, old day excluded
         assert_eq!(stats.runtime_24h_secs, 100.0); // sampled agent time
-        assert_eq!(stats.commits_24h, 5); // today + yesterday only
+        assert_eq!(stats.commits_24h, 4); // today plus half of yesterday at local noon
         assert_eq!(stats.agents_running, 2); // counted, kinds never read into output
         assert_eq!(
             stats.favorite_model,
