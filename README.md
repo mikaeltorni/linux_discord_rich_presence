@@ -9,7 +9,8 @@ This repository is part of [Mt_stack](https://github.com/mikaeltorni/mt_stack), 
 ## Repository dependency
 
 The daemon uses the [Linux Codex Token Counter Dependency](https://github.com/mikaeltorni/linux_codex_token_counter_dep)
-to read local Codex usage. The installer reuses the installed collector.
+to read local Codex usage and count project commits with Git. The installer
+reuses the installed collector.
 On a clean install it runs only the dependency's `token_counter` component
 and verifies the result before building the daemon. A sibling checkout, a
 checkout in `~/projects`, or a path set in `CODEX_TOKEN_COUNTER_DIR` works
@@ -53,9 +54,20 @@ Use `--state-dir DIR` or `ACC_TRACKER_STATE_DIR` to select another
 location. With no tracker data, the daemon uses the Codex collector alone.
 
 ACC mode clears the card when the tracker reports zero running agents.
-Its commit count comes from the daily activity file, and its total runtime
-uses the AFK tracker or sampled agent seconds. When the collector is
-unavailable, ACC mode can use the tracker’s older daily token totals.
+The collector uses the project paths in `daily_activity.json` to count
+unique Git commits in the trailing 86,400 seconds. It checks each local
+HEAD for commits authored or committed by the configured Git email and
+uses the committer timestamp. Merges count. Automatic notes syncs stay
+out unless the notes repository is a tracked project. The count covers
+project work by that identity, including work outside agent sessions.
+
+If the snapshot lacks a project map or the collector lacks
+`--commit-activity`, the daemon estimates commits from daily totals.
+To upgrade an older collector, run `bash install.sh --select token_counter`
+in the dependency checkout. Runtime uses AFK tracker or sampled agent
+seconds. Both daily estimates prorate a partially included previous day.
+When the collector is unavailable, ACC mode can use the tracker’s older
+daily token totals.
 Project and repository names and paths, agent identities, star data, and
 credentials stay out of the presence payload.
 
