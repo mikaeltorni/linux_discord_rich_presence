@@ -54,15 +54,21 @@ Use `--state-dir DIR` or `ACC_TRACKER_STATE_DIR` to select another
 location. With no tracker data, the daemon uses the Codex collector alone.
 
 ACC mode clears the card when the tracker reports zero running agents.
-The collector uses the project paths in `daily_activity.json` to count
-unique Git commits in the trailing 86,400 seconds. It checks each local
+Discord uses the same `commits_24h` value as the AFK heading in
+`daily_activity.json`. ACC refreshes it about every five minutes using
+the shared dependency. If the value is missing or more than six minutes old,
+Discord queries the dependency directly using the snapshot's `commit_roots`
+or, on older trackers, the project map.
+
+The collector counts unique Git commits in the trailing 86,400 seconds.
+It checks all local branches, including unpushed work, and the current
 HEAD for commits authored or committed by the configured Git email and
 uses the committer timestamp. Merges count. Automatic notes syncs stay
 out unless the notes repository is a tracked project. The count covers
 project work by that identity, including work outside agent sessions.
 
-If the snapshot lacks a project map or the collector lacks
-`--commit-activity`, the daemon estimates commits from daily totals.
+If neither the rolling snapshot nor direct Git query is available, the
+daemon estimates commits from daily totals.
 To upgrade an older collector, run `bash install.sh --select token_counter`
 in the dependency checkout. Runtime uses AFK tracker or sampled agent
 seconds. Both daily estimates prorate a partially included previous day.
