@@ -191,12 +191,14 @@ fn runtime_day_weight(day: &str, now: i64) -> f64 {
 fn read_commits(state_dir: &Path, now: i64) -> u64 {
     println!("read_commits parameters state_dir={state_dir:?} now={now}");
     let doc = read_json(&state_dir.join("daily_activity.json"));
-    sum_daily_map(
+    let result = sum_daily_map(
         doc.as_ref()
             .and_then(|v| v.get("daily"))
             .and_then(|d| d.get("commits")),
         now,
-    )
+    );
+    println!("read_commits return={result}");
+    result
 }
 
 /// Count RUNNING phases from the ACC snapshot, including an explicit zero.
