@@ -48,19 +48,18 @@ first, followed by commits, tokens, total runtime and favourite model.
 1 running | 5 commits | 42K tokens | 50m total runtime | GPT-6.2 Sol as favourite model
 ```
 
-Only agents that are actually working are counted. A running agent whose
-snapshot row has no estimated remaining task time — the state the ACC cards
-show as "Awaiting plan" or "Estimating time" — is waiting and is excluded
-from the count; when every running agent is waiting, the count is zero.
+A `RUNNING` agent counts as soon as ACC reports `active_turn` or `run_active`
+as true, even while the dashboard says "Awaiting plan" or "Estimating time".
+A valid remaining-time estimate also counts for a `RUNNING` row without
+active flags. Queued and finished agents stay out of the count.
 
 The daemon looks in
 `${XDG_STATE_HOME:-$HOME/.local/state}/codex-agent-tracker` by default.
 Use `--state-dir DIR` or `ACC_TRACKER_STATE_DIR` to select another
 location. With no tracker data, the daemon uses the Codex collector alone.
 
-ACC mode clears the card when the tracker reports zero running agents,
-including the case where all running agents are still waiting for a plan or
-a time estimate.
+ACC mode clears the card when the tracker reports zero running agents.
+Use `linux-discord-rich-presence --dry-run` to check the count locally.
 Discord uses the same `commits_24h` value as the AFK heading in
 `daily_activity.json`. ACC refreshes it about every five minutes using
 the shared dependency. If the value is missing or more than six minutes old,
