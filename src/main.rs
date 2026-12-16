@@ -191,8 +191,10 @@ fn build_payload(args: &Args, now: i64) -> serde_json::Value {
     let mut stats = args.state_dir.as_deref()
         .map(|path| acc_stats::load_stats(path, now))
         .unwrap_or_default();
-    if let Some(tokens) = linux_discord_rich_presence::token_stats::read_codex_tokens(now) {
-        stats.tokens_24h = tokens;
+    // ACC already includes Codex alongside the other harnesses.
+    if stats.tokens_24h == 0 {
+        stats.tokens_24h = linux_discord_rich_presence::token_stats::read_codex_tokens(now)
+            .unwrap_or_default();
     }
     let activity = presence::build_activity(&stats, now);
     let result = presence::build_set_activity(std::process::id(), &activity, &format!("ldrp-{now}"));
