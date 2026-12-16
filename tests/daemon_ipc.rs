@@ -71,11 +71,9 @@ fn acknowledge(stream: &mut UnixStream) -> io::Result<Value> {
 /// Returns: result of writing and atomically replacing the snapshot.
 fn set_running(root: &Path, running: bool) -> io::Result<()> {
     println!("set_running parameters root={root:?} running={running}");
-    // A RUNNING row needs an estimated remaining time to count as running;
-    // without one it is a waiting agent ("Awaiting plan" / "Estimating time").
     let snapshot = if running {
-        json!({"by_note_id":{"agent":{"phase":"RUNNING","active_turn":true,"run_active":true,
-            "task_time_estimate":{"status":"estimated","remaining_seconds":60}}}})
+        json!({"by_note_id":{"agent":{"phase":"RUNNING","active_turn":true,
+            "task_time_estimate":{"status":"learning","remaining_seconds":null}}}})
     } else {
         json!({"by_note_id":{"agent":{"phase":"RATE","active_turn":true,"run_active":true}}})
     };
