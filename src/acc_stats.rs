@@ -6,7 +6,8 @@
 //! - `daily_agent_runtime.json` — agent runtime coverage intervals (epoch
 //!   seconds) plus per-day seconds per harness.
 //! - `daily_activity.json` — shared rolling commits, local roots and daily fallback counts.
-//! - `agent_status_snapshot.json` — per-agent run/turn flags (only counted).
+//! - `agent_status_snapshot.json` — per-agent run/turn flags and task
+//!   estimates; only non-waiting running agents are counted.
 //! - `model_status_bar.json` — fallback running totals and recent model/effort pairs.
 
 use crate::date;
@@ -223,7 +224,28 @@ fn read_commits(state_dir: &Path, now: i64) -> u64 {
     result
 }
 
+/// Whether a RUNNING snapshot row is only waiting, not working yet.
+/// The ACC card shows a remaining-time ETA only when the published task
+/// estimate is "estimated" with a finite non-negative remaining time;
+/// otherwise the card shows "Awaiting plan" / "Estimating time" and the
+/// agent is waiting, so the Discord overlay must not count it as running.
+///
+/// Parameters: agent - one ACC snapshot row.
+/// Returns: true when the row has no estimated remaining task time.
+fn agent_is_waiting(agent: &Value) -> bool {
+    println!("agent_is_waiting parameters agent={agent}");
+    let estimate = &agent["task_time_estimate"];
+    let result = !(estimate["status"].as_str() == Some("estimated")
+        && estimate["remaining_seconds"]
+            .as_f64()
+            .map_or(false, |seconds| seconds.is_finite() && seconds >= 0.0));
+    println!("agent_is_waiting return={result}");
+    result
+}
+
 /// Count RUNNING phases from the ACC snapshot, including an explicit zero.
+/// Waiting agents (no estimated remaining task time, shown as "Awaiting
+/// plan" / "Estimating time" on the ACC cards) are not counted.
 /// Older snapshot rows without a phase use the active flags.
 /// When the primary snapshot is unavailable, fall back to the status-bar count.
 ///
@@ -240,7 +262,7 @@ fn read_agents_running(state_dir: &Path) -> Option<u64> {
                 agent["phase"].as_str().map_or_else(
                     || agent["run_active"].as_bool().unwrap_or(false)
                         || agent["active_turn"].as_bool().unwrap_or(false),
-                    |phase| phase == "RUNNING",
+                    |phase| phase == "RUNNING" && !agent_is_waiting(agent),
                 )
             })
             .count() as u64)
@@ -473,6 +495,35 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&dir);
         println!("loads_redacted_aggregates_for_window return=None");
+    }
+
+    /// Verify that RUNNING rows without an estimated remaining time (the ACC
+    /// "Awaiting plan" / "Estimating time" waiting state) are not counted,
+    /// while estimated rows and legacy flag-only rows still are.
+    ///
+    /// Parameters: none.
+    /// Returns: None.
+    #[test]
+    fn waiting_running_agents_are_not_counted() {
+        println!("waiting_running_agents_are_not_counted parameters=none");
+        let dir = std::env::temp_dir().join(format!("ldrp-waiting-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("agent_status_snapshot.json"),
+            r#"{"by_note_id":{
+                "estimated":{"phase":"RUNNING","task_time_estimate":{"status":"estimated","remaining_seconds":480}},
+                "awaiting-plan":{"phase":"RUNNING"},
+                "estimating":{"phase":"RUNNING","task_time_estimate":{"status":"learning","remaining_seconds":null}},
+                "negative":{"phase":"RUNNING","task_time_estimate":{"status":"estimated","remaining_seconds":-5}},
+                "done":{"phase":"DONE","task_time_estimate":{"status":"estimated","remaining_seconds":0}},
+                "legacy":{"run_active":true,"active_turn":false}
+            }}"#,
+        )
+        .unwrap();
+        assert_eq!(read_agents_running(&dir), Some(2)); // estimated + legacy only
+        let _ = fs::remove_dir_all(&dir);
+        println!("waiting_running_agents_are_not_counted return=None");
     }
 
     #[test]
