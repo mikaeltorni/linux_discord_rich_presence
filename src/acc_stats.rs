@@ -239,6 +239,8 @@ fn has_estimate(estimate: &Value) -> bool {
 }
 
 /// Count RUNNING rows with active work or an estimate, including an explicit zero.
+/// Prefer the full session list. The note index can omit unlinked sessions
+/// and collapse multiple sessions on the same note.
 /// Older snapshot rows without a phase use the active flags.
 /// When the primary snapshot is unavailable, fall back to the status-bar count.
 ///
@@ -247,23 +249,25 @@ fn has_estimate(estimate: &Value) -> bool {
 fn read_agents_running(state_dir: &Path) -> Option<u64> {
     println!("read_agents_running parameters state_dir={state_dir:?}");
     let snapshot = read_json(&state_dir.join("agent_status_snapshot.json"));
-    let by_note = snapshot.as_ref().and_then(|value| value["by_note_id"].as_object());
-    let count = if let Some(by_note) = by_note {
-        Some(by_note
-            .values()
-            .filter(|agent| {
-                let active = agent["run_active"] == true || agent["active_turn"] == true;
-                match agent["phase"].as_str() {
-                    Some("RUNNING") => active || has_estimate(&agent["task_time_estimate"]),
-                    Some(_) => false,
-                    None => active,
-                }
-            })
-            .count() as u64)
-    } else {
+    let running = |agent: &&Value| {
+        let active = agent["run_active"] == true || agent["active_turn"] == true;
+        match agent["phase"].as_str() {
+            Some("RUNNING") => active || has_estimate(&agent["task_time_estimate"]),
+            Some(_) => false,
+            None => active,
+        }
+    };
+    let count = snapshot.as_ref().and_then(|value| {
+        if let Some(entries) = value["entries"].as_array() {
+            Some(entries.iter().filter(running).count() as u64)
+        } else {
+            value["by_note_id"].as_object()
+                .map(|rows| rows.values().filter(running).count() as u64)
+        }
+    }).or_else(|| {
         read_json(&state_dir.join("model_status_bar.json"))
             .and_then(|value| value["total_running"].as_u64())
-    };
+    });
     println!("read_agents_running return={count:?}");
     count
 }

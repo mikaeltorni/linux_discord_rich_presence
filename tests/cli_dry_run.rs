@@ -188,6 +188,33 @@ fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
     assert!(xdg_output.status.success());
     assert!(String::from_utf8_lossy(&xdg_output.stdout).contains("2 running"));
 
+    // The local Codex collector still has 42K, but ACC already includes Codex.
+    let state = xdg.join("codex-agent-tracker");
+    let today = now.format("%F").to_string();
+    let usage = serde_json::json!({
+        "daily": {today.clone(): 375_000_000},
+        "daily_by_harness": {
+            "vibe": {today.clone(): 159_000_000},
+            "codex": {today.clone(): 102_000_000},
+            "antigravity": {today.clone(): 114_000_000}
+        }
+    });
+    let mut activity = daily;
+    activity["daily"]["tokens"] = serde_json::json!({today: 370_000_000});
+    fs::write(state.join("daily_activity.json"), activity.to_string()).unwrap();
+    let primary = state.join("daily_token_usage.json");
+    fs::write(&primary, usage.to_string()).unwrap();
+    for expected in ["375M tokens", "370M tokens"] {
+        let mixed = command.output().unwrap();
+        assert!(mixed.status.success());
+        let text = String::from_utf8_lossy(&mixed.stdout);
+        let details = text.lines().find(|line| line.trim_start().starts_with(r#""details":"#)).unwrap();
+        assert!(details.contains(expected), "expected {expected}, got {details}");
+        if primary.exists() {
+            fs::remove_file(&primary).unwrap();
+        }
+    }
+
     // No active flags or estimate: an unconfirmed RUNNING row stays hidden.
     fs::write(
         xdg.join("codex-agent-tracker/agent_status_snapshot.json"),

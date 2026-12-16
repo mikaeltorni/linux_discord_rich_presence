@@ -117,7 +117,12 @@ fn daemon_reuses_the_connection_then_reconnects() {
         let mut connection = accept(&listener)?;
         handshake(&mut connection)?;
         let idle = acknowledge(&mut connection)?;
-        set_running(&root, true)?;
+        // Direct launches can be absent from the note index.
+        let unlinked = json!({"by_note_id":{}, "entries":[
+            {"phase":"RUNNING","active_turn":true,"kind":"vibe","note_id":""},
+            {"phase":"RATE","run_active":true}
+        ]});
+        fs::write(root.join("agent_status_snapshot.json"), unlinked.to_string())?;
         let active = acknowledge(&mut connection)?;
         set_running(&root, false)?;
         let cleared = acknowledge(&mut connection)?;
