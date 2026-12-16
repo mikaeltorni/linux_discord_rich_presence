@@ -272,9 +272,93 @@ fn read_agents_running(state_dir: &Path) -> Option<u64> {
     count
 }
 
+/// Remove a "(free)" parenthetical marker, leaving other parentheses intact.
+///
+/// Parameters: text - raw model label.
+/// Returns: the label with free-only "(free)" markers replaced by a space.
+fn remove_free_paren_markers(text: &str) -> String {
+    println!("remove_free_paren_markers parameters text={text:?}");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('(') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        match after.find(')') {
+            Some(close) => {
+                if after[..close].trim().eq_ignore_ascii_case("free") {
+                    out.push(' ');
+                } else {
+                    out.push('(');
+                    out.push_str(&after[..close]);
+                    out.push(')');
+                }
+                rest = &after[close + 1..];
+            }
+            None => {
+                out.push_str(&rest[open..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    println!("remove_free_paren_markers return={out:?}");
+    out
+}
+
+/// Split text into alphanumeric and separator runs.
+///
+/// Parameters: text - input string.
+/// Returns: (run, is_alphanumeric) pairs in order.
+fn split_runs(text: &str) -> Vec<(String, bool)> {
+    println!("split_runs parameters text={text:?}");
+    let mut runs: Vec<(String, bool)> = Vec::new();
+    let mut current = String::new();
+    let mut current_alnum: Option<bool> = None;
+    for ch in text.chars() {
+        let alnum = ch.is_alphanumeric();
+        match current_alnum {
+            Some(existing) if existing == alnum => current.push(ch),
+            _ => {
+                if let Some(flag) = current_alnum {
+                    runs.push((std::mem::take(&mut current), flag));
+                }
+                current.push(ch);
+                current_alnum = Some(alnum);
+            }
+        }
+    }
+    if let Some(flag) = current_alnum {
+        runs.push((current, flag));
+    }
+    println!("split_runs return={runs:?}");
+    runs
+}
+
+/// Drop the free-tier word from a model label so presence stats never show it.
+///
+/// Parameters: name - raw model id or display label from the tracker snapshot.
+/// Returns: the label without any standalone "free" token, ":free"/"-free" suffix or "(free)" marker.
+pub fn strip_free_marker(name: &str) -> String {
+    println!("strip_free_marker parameters name={name:?}");
+    let text = remove_free_paren_markers(name.trim());
+    let mut out = String::new();
+    for (run, is_alnum) in split_runs(&text) {
+        if is_alnum && run.eq_ignore_ascii_case("free") {
+            continue;
+        }
+        out.push_str(&run);
+    }
+    let result = out
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_owned();
+    println!("strip_free_marker return={result:?}");
+    result
+}
+
 /// Select the most common model among agents active in the trailing window.
 /// Effort is counted only among agents using that model. Equal counts use
 /// the alphabetically last label so output is stable across snapshot order.
+/// The free-tier word is stripped from the reported label.
 ///
 /// Parameters: state_dir - ACC tracker state directory; now - epoch seconds.
 /// Returns: favorite model and its observed effort, when available.
@@ -289,10 +373,14 @@ fn read_favorite_model(state_dir: &Path, now: i64) -> Option<FavoriteModel> {
         .flatten()
         .filter_map(|provider| provider["agents"].as_array())
         .flatten();
-    let mut models = BTreeMap::<&str, (u64, BTreeMap<&str, u64>)>::new();
+    let mut models = BTreeMap::<String, (u64, BTreeMap<&str, u64>)>::new();
 
     for agent in agents {
-        let Some(name) = model_label(agent) else { continue };
+        let Some(label) = model_label(agent) else { continue };
+        let name = strip_free_marker(label);
+        if name.is_empty() {
+            continue;
+        }
         let activity = ["last_activity_at", "last_worked_at", "run_started_at"]
             .iter()
             .filter_map(|key| agent[*key].as_str().and_then(date::parse_iso8601))
@@ -317,7 +405,7 @@ fn read_favorite_model(state_dir: &Path, now: i64) -> Option<FavoriteModel> {
         .into_iter()
         .max_by_key(|(_, (count, _))| *count)
         .map(|(name, (_, efforts))| FavoriteModel {
-            name: name.to_owned(),
+            name,
             effort: efforts
                 .into_iter()
                 .max_by_key(|(_, count)| *count)
@@ -530,5 +618,64 @@ mod tests {
         let stats = load_stats(&dir, 1_800_000_000);
         assert_eq!(stats, Stats::default());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The free-tier word must be stripped from any model id or label.
+    ///
+    /// Parameters: none.
+    /// Returns: None.
+    #[test]
+    fn strip_free_marker_drops_free_word() {
+        println!("strip_free_marker_drops_free_word parameters=none");
+        assert_eq!(
+            strip_free_marker("opencode/deepseek-v4.1-flash-free"),
+            "opencode/deepseek-v4.1-flash"
+        );
+        assert_eq!(strip_free_marker("opencode/hy3-free"), "opencode/hy3");
+        assert_eq!(
+            strip_free_marker("nvidia/nemotron-3-super-120b-a12b:free"),
+            "nvidia/nemotron-3-super-120b-a12b"
+        );
+        assert_eq!(strip_free_marker("Nemotron 3 Super (free)"), "Nemotron 3 Super");
+        assert_eq!(strip_free_marker("Hy3 Free"), "Hy3");
+        assert_eq!(strip_free_marker("gpt-6.3-astra"), "gpt-6.3-astra");
+        assert_eq!(strip_free_marker(""), "");
+        println!("strip_free_marker_drops_free_word return=None");
+    }
+
+    /// The favorite-model stat must never display the free word.
+    ///
+    /// Parameters: none.
+    /// Returns: None.
+    #[test]
+    fn favorite_model_strips_free_marker() {
+        println!("favorite_model_strips_free_marker parameters=none");
+        let now = chrono::TimeZone::with_ymd_and_hms(&chrono::Local, 2026, 12, 4, 12, 0, 0)
+            .unwrap()
+            .timestamp();
+        let dir = std::env::temp_dir().join(format!("ldrp-free-model-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let iso = |secs: i64| chrono::DateTime::from_timestamp(secs, 0).unwrap().to_rfc3339();
+        fs::write(
+            dir.join("model_status_bar.json"),
+            format!(
+                r#"{{"providers":[{{"agents":[{{"model":"DeepSeek V4.1 Flash Free","reasoning_effort":"high","last_activity_at":"{}"}},{{"model":"DeepSeek V4.1 Flash Free","last_activity_at":"{}"}},{{"model":"Hy3 Free","last_activity_at":"{}"}}]}}]}}"#,
+                iso(now - 60),
+                iso(now - 120),
+                iso(now - 90)
+            ),
+        )
+        .unwrap();
+        let stats = load_stats(&dir, now);
+        assert_eq!(
+            stats.favorite_model,
+            Some(FavoriteModel {
+                name: "DeepSeek V4.1 Flash".to_owned(),
+                effort: Some("high".to_owned()),
+            })
+        );
+        let _ = fs::remove_dir_all(&dir);
+        println!("favorite_model_strips_free_marker return=None");
     }
 }

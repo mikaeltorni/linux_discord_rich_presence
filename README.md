@@ -48,6 +48,10 @@ first, followed by commits, tokens, total runtime and favourite model.
 1 running | 5 commits | 42K tokens | 50m total runtime | GPT-6.2 Sol as favourite model
 ```
 
+The favourite model is displayed without any free-tier word: a `free` marker
+on the model name (`:free` or `-free` suffix, standalone word, or `(free)`
+label) is stripped before the name reaches the card.
+
 The daemon uses ACC's combined token count across all harnesses, including
 Vibe, Codex and Antigravity. It reads `daily_token_usage.json` first, then
 the daily token totals in `daily_activity.json`. Only when both totals are
