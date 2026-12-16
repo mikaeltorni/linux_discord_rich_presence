@@ -24,7 +24,7 @@ window, the standalone mode clears the activity.
 42K tokens
 ```
 
-By default the daemon queries `~/.codex` and numbered `~/.codex-account-N`
+In standalone mode the Codex collector queries `~/.codex` and numbered `~/.codex-account-N`
 homes. Set `CODEX_HOME` to select one home or `DISCORD_CODEX_HOMES` to
 select one or more homes using colon-separated absolute paths.
 `DISCORD_CODEX_HOMES` takes precedence. Each home contains a `sessions/`
@@ -48,6 +48,19 @@ first, followed by commits, tokens, total runtime and favourite model.
 1 running | 5 commits | 42K tokens | 50m total runtime | GPT-6.2 Sol as favourite model
 ```
 
+The daemon uses ACC's combined token count across all harnesses, including
+Vibe, Codex and Antigravity. It reads `daily_token_usage.json` first, then
+the daily token totals in `daily_activity.json`. Only when both totals are
+missing or zero does it query the standalone Codex collector. Setting
+`DISCORD_CODEX_HOMES` affects that fallback.
+
+Like the ACC dashboard heading, this count sums both UTC calendar dates
+touched by the last 24 hours. It can exceed the total in a single day's
+tooltip. Standalone mode uses the collector's rolling 24-hour window.
+
+The daemon checks the full session list in `agent_status_snapshot.json`,
+including sessions without a linked note. Older snapshots can supply the
+note index or the status bar's running count instead.
 A `RUNNING` agent counts as soon as ACC reports `active_turn` or `run_active`
 as true, even while the dashboard says "Awaiting plan" or "Estimating time".
 A valid remaining-time estimate also counts for a `RUNNING` row without
@@ -78,8 +91,6 @@ daemon estimates commits from daily totals.
 To upgrade an older collector, run `bash install.sh --select token_counter`
 in the dependency checkout. Runtime uses AFK tracker or sampled agent
 seconds. Both daily estimates prorate a partially included previous day.
-When the collector is unavailable, ACC mode can use the tracker’s older
-daily token totals.
 Project and repository names and paths, agent identities, star data, and
 credentials stay out of the presence payload.
 
@@ -170,8 +181,8 @@ See `MIGRATION.md` in mt_stack for the registry status of this project.
 
 ### What does the Discord presence show?
 
-It shows Codex processed tokens over the last 24 hours. When ACC tracker
-files are available, the card includes additional activity metrics.
+With ACC it shows combined harness usage and activity metrics.
+Standalone mode shows Codex usage over the last 24 hours.
 
 ### Does it share project names or credentials?
 
@@ -190,7 +201,8 @@ Configure your Discord application ID and enable activity sharing in Discord.
 
 ### Where does it read the activity data?
 
-The counter reads each configured Codex home's `sessions/` directory.
+ACC supplies aggregate usage from the tracker state directory.
+The standalone counter reads each configured Codex home's `sessions/` directory.
 Use `DISCORD_CODEX_HOMES` to select instances outside the default locations.
 
 ## License
