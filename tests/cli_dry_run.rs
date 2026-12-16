@@ -146,7 +146,14 @@ fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
     }
     let tracker = root.join(".local/state/codex-agent-tracker");
     fs::create_dir_all(&tracker).unwrap();
-    fs::write(tracker.join("agent_status_snapshot.json"), r#"{"by_note_id":{"a":{"phase":"RUNNING"}}}"#).unwrap();
+    fs::write(
+        tracker.join("agent_status_snapshot.json"),
+        r#"{"by_note_id":{
+            "a":{"phase":"RUNNING","task_time_estimate":{"status":"estimated","remaining_seconds":480}},
+            "w":{"phase":"RUNNING"}
+        }}"#,
+    )
+    .unwrap();
     let daily = serde_json::json!({
         "daily": {
             "commits": { now.with_timezone(&chrono::Local).format("%F").to_string(): 3 },
@@ -179,6 +186,21 @@ fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
     let xdg_output = command.env("XDG_STATE_HOME", &xdg).output().unwrap();
     assert!(xdg_output.status.success());
     assert!(String::from_utf8_lossy(&xdg_output.stdout).contains("1 running"));
+
+    // A RUNNING agent without an estimated remaining time is waiting
+    // ("Awaiting plan" / "Estimating time" on the ACC card): not counted.
+    fs::write(
+        xdg.join("codex-agent-tracker/agent_status_snapshot.json"),
+        r#"{"by_note_id":{"w":{"phase":"RUNNING"}}}"#,
+    )
+    .unwrap();
+    let waiting_output = command.env("XDG_STATE_HOME", &xdg).output().unwrap();
+    assert!(waiting_output.status.success());
+    let waiting_stdout = String::from_utf8_lossy(&waiting_output.stdout);
+    assert!(
+        !waiting_stdout.contains("running |"),
+        "waiting agent must not be counted: {waiting_stdout}"
+    );
 
     let standalone = command
         .env("ACC_TRACKER_STATE_DIR", root.join("missing-tracker"))
@@ -225,7 +247,14 @@ fn dry_run_counts_rolling_project_commits() {
         "daily": {"commits": {today: 34, yesterday: 425}}
     });
     fs::write(root.join("daily_activity.json"), activity.to_string()).unwrap();
-    fs::write(root.join("agent_status_snapshot.json"), r#"{"by_note_id":{"a":{"phase":"RUNNING"}}}"#).unwrap();
+    fs::write(
+        root.join("agent_status_snapshot.json"),
+        r#"{"by_note_id":{
+            "a":{"phase":"RUNNING","task_time_estimate":{"status":"estimated","remaining_seconds":60}},
+            "w":{"phase":"RUNNING","task_time_estimate":{"status":"learning","remaining_seconds":null}}
+        }}"#,
+    )
+    .unwrap();
     assert!(Command::new("git")
         .current_dir(&repo)
         .args(["config", "user.email", "me@example.org"])
