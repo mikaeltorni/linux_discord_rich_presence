@@ -224,28 +224,21 @@ fn read_commits(state_dir: &Path, now: i64) -> u64 {
     result
 }
 
-/// Whether a RUNNING snapshot row is only waiting, not working yet.
-/// The ACC card shows a remaining-time ETA only when the published task
-/// estimate is "estimated" with a finite non-negative remaining time;
-/// otherwise the card shows "Awaiting plan" / "Estimating time" and the
-/// agent is waiting, so the Discord overlay must not count it as running.
+/// Recognize a usable estimate when active flags are unavailable.
 ///
-/// Parameters: agent - one ACC snapshot row.
-/// Returns: true when the row has no estimated remaining task time.
-fn agent_is_waiting(agent: &Value) -> bool {
-    println!("agent_is_waiting parameters agent={agent}");
-    let estimate = &agent["task_time_estimate"];
-    let result = !(estimate["status"].as_str() == Some("estimated")
+/// Parameters: estimate - task time estimate from a RUNNING snapshot row.
+/// Returns: true for a finite nonnegative estimate.
+fn has_estimate(estimate: &Value) -> bool {
+    println!("has_estimate parameters estimate={estimate}");
+    let result = estimate["status"].as_str() == Some("estimated")
         && estimate["remaining_seconds"]
             .as_f64()
-            .map_or(false, |seconds| seconds.is_finite() && seconds >= 0.0));
-    println!("agent_is_waiting return={result}");
+            .is_some_and(|seconds| seconds.is_finite() && seconds >= 0.0);
+    println!("has_estimate return={result}");
     result
 }
 
-/// Count RUNNING phases from the ACC snapshot, including an explicit zero.
-/// Waiting agents (no estimated remaining task time, shown as "Awaiting
-/// plan" / "Estimating time" on the ACC cards) are not counted.
+/// Count RUNNING rows with active work or an estimate, including an explicit zero.
 /// Older snapshot rows without a phase use the active flags.
 /// When the primary snapshot is unavailable, fall back to the status-bar count.
 ///
@@ -259,11 +252,12 @@ fn read_agents_running(state_dir: &Path) -> Option<u64> {
         Some(by_note
             .values()
             .filter(|agent| {
-                agent["phase"].as_str().map_or_else(
-                    || agent["run_active"].as_bool().unwrap_or(false)
-                        || agent["active_turn"].as_bool().unwrap_or(false),
-                    |phase| phase == "RUNNING" && !agent_is_waiting(agent),
-                )
+                let active = agent["run_active"] == true || agent["active_turn"] == true;
+                match agent["phase"].as_str() {
+                    Some("RUNNING") => active || has_estimate(&agent["task_time_estimate"]),
+                    Some(_) => false,
+                    None => active,
+                }
             })
             .count() as u64)
     } else {
@@ -497,9 +491,7 @@ mod tests {
         println!("loads_redacted_aggregates_for_window return=None");
     }
 
-    /// Verify that RUNNING rows without an estimated remaining time (the ACC
-    /// "Awaiting plan" / "Estimating time" waiting state) are not counted,
-    /// while estimated rows and legacy flag-only rows still are.
+    /// Exclude unconfirmed RUNNING rows while retaining estimates and legacy flags.
     ///
     /// Parameters: none.
     /// Returns: None.

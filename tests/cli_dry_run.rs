@@ -150,6 +150,7 @@ fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
         tracker.join("agent_status_snapshot.json"),
         r#"{"by_note_id":{
             "a":{"phase":"RUNNING","task_time_estimate":{"status":"estimated","remaining_seconds":480}},
+            "clock":{"phase":"RUNNING","run_active":true},
             "w":{"phase":"RUNNING"}
         }}"#,
     )
@@ -176,7 +177,7 @@ fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
     let output = command.output().unwrap();
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    for expected in ["42K tokens", "1 running", "3 commits", "15m total runtime", "Fixture Model as favourite model"] {
+    for expected in ["42K tokens", "2 running", "3 commits", "15m total runtime", "Fixture Model as favourite model"] {
         assert!(stdout.contains(expected), "missing {expected:?} in stdout: {stdout}");
     }
 
@@ -185,10 +186,9 @@ fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
     fs::rename(&tracker, xdg.join("codex-agent-tracker")).unwrap();
     let xdg_output = command.env("XDG_STATE_HOME", &xdg).output().unwrap();
     assert!(xdg_output.status.success());
-    assert!(String::from_utf8_lossy(&xdg_output.stdout).contains("1 running"));
+    assert!(String::from_utf8_lossy(&xdg_output.stdout).contains("2 running"));
 
-    // A RUNNING agent without an estimated remaining time is waiting
-    // ("Awaiting plan" / "Estimating time" on the ACC card): not counted.
+    // No active flags or estimate: an unconfirmed RUNNING row stays hidden.
     fs::write(
         xdg.join("codex-agent-tracker/agent_status_snapshot.json"),
         r#"{"by_note_id":{"w":{"phase":"RUNNING"}}}"#,
