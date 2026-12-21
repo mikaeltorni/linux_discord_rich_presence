@@ -100,7 +100,7 @@ fn dry_run_reads_multiple_codex_homes_without_acc() {
     let absent_state = root.join(".local/state/codex-agent-tracker");
     let output = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"))
         .env("HOME", &root)
-        .env("DISCORD_CODEX_HOMES", std::env::join_paths(&homes).unwrap())
+        .env("DRP_CODEX_HOMES", std::env::join_paths(&homes).unwrap())
         .env_remove("ACC_TRACKER_STATE_DIR")
         .arg("--dry-run")
         .output()
@@ -172,7 +172,7 @@ fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
         .env_remove("XDG_STATE_HOME")
         .env_remove("ACC_TRACKER_STATE_DIR")
         .env_remove("CODEX_HOME")
-        .env_remove("DISCORD_CODEX_HOMES")
+        .env_remove("DRP_CODEX_HOMES")
         .arg("--dry-run");
     let output = command.output().unwrap();
     assert!(output.status.success());
@@ -241,7 +241,7 @@ fn dry_run_discovers_tracker_metrics_and_numbered_codex_homes() {
     assert!(String::from_utf8_lossy(&single.stdout).contains("13K tokens"));
     assert!(!String::from_utf8_lossy(&single.stdout).contains("in the past 24 hours"));
 
-    let explicit = command.env("DISCORD_CODEX_HOMES", root.join(".codex-account-2")).output().unwrap();
+    let explicit = command.env("DRP_CODEX_HOMES", root.join(".codex-account-2")).output().unwrap();
     assert!(explicit.status.success());
     assert!(String::from_utf8_lossy(&explicit.stdout).contains("29K tokens"));
     assert!(!String::from_utf8_lossy(&explicit.stdout).contains("in the past 24 hours"));
@@ -298,7 +298,7 @@ fn dry_run_counts_rolling_project_commits() {
         let output = Command::new(env!("CARGO_BIN_EXE_linux-discord-rich-presence"))
             .env("HOME", &root)
             .env_remove("CODEX_HOME")
-            .env_remove("DISCORD_CODEX_HOMES")
+            .env_remove("DRP_CODEX_HOMES")
             .args(["--dry-run", "--state-dir"]).arg(&root)
             .output().unwrap();
         assert!(output.status.success());

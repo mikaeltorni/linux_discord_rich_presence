@@ -25,16 +25,16 @@ window, the standalone mode clears the activity.
 ```
 
 In standalone mode the Codex collector queries `~/.codex` and numbered `~/.codex-account-N`
-homes. Set `CODEX_HOME` to select one home or `DISCORD_CODEX_HOMES` to
+homes. Set `CODEX_HOME` to select one home or `DRP_CODEX_HOMES` to
 select one or more homes using colon-separated absolute paths.
-`DISCORD_CODEX_HOMES` takes precedence. Each home contains a `sessions/`
+`DRP_CODEX_HOMES` takes precedence. Each home contains a `sessions/`
 directory.
 
 ```bash
-DISCORD_CODEX_HOMES="$HOME/.codex:$HOME/.codex-account-2" linux-discord-rich-presence --dry-run
+DRP_CODEX_HOMES="$HOME/.codex:$HOME/.codex-account-2" linux-discord-rich-presence --dry-run
 ```
 
-For the systemd user service, set `Environment=DISCORD_CODEX_HOMES=...`
+For the systemd user service, set `Environment=DRP_CODEX_HOMES=...`
 in a `[Service]` drop-in using
 `systemctl --user edit linux-discord-rich-presence.service`. Restart the
 service to apply it.
@@ -56,7 +56,7 @@ The daemon uses ACC's combined token count across all harnesses, including
 Vibe, Codex and Antigravity. It reads `daily_token_usage.json` first, then
 the daily token totals in `daily_activity.json`. Only when both totals are
 missing or zero does it query the standalone Codex collector. Setting
-`DISCORD_CODEX_HOMES` affects that fallback.
+`DRP_CODEX_HOMES` affects that fallback.
 
 Like the ACC dashboard heading, this count sums both UTC calendar dates
 touched by the last 24 hours. It can exceed the total in a single day's
@@ -163,7 +163,16 @@ linux-discord-rich-presence --help          # also -h
 linux-discord-rich-presence --version       # also -V
 ```
 
-The daemon resolves the ID from `--client-id`, `DISCORD_RICH_PRESENCE_CLIENT_ID`, then the setup file. The optional ACC path resolves from `--state-dir`, `ACC_TRACKER_STATE_DIR`, then the standard tracker location. Socket discovery checks `discord-ipc-0..9` under `$XDG_RUNTIME_DIR` (or `/run/user/<uid>`), its `snap.*` subdirectories, and `/tmp`.
+The daemon resolves the ID from `--client-id`, `DRP_CLIENT_ID`, then the setup file. The optional ACC path resolves from `--state-dir`, `ACC_TRACKER_STATE_DIR`, then the standard tracker location. Socket discovery checks `discord-ipc-0..9` under `$XDG_RUNTIME_DIR` (or `/run/user/<uid>`), its `snap.*` subdirectories, and `/tmp`.
+
+## Environment variables
+
+| Variable | Meaning | Default | Where read/written |
+| --- | --- | --- | --- |
+| `DRP_CLIENT_ID` | Discord application client id used to publish rich presence | none (falls back to the `--client-id` flag, then `~/.config/linux-discord-rich-presence/client_id` written by `setup`) | Read in `src/main.rs` (`resolve_client_id`); documented in `--help`; the installer prints a notice when the variable already exists in the user's environment or shell/system configuration |
+| `DRP_CODEX_HOMES` | Colon-separated list of Codex homes that overrides automatic Codex home discovery for the token stats source | none (falls back to `CODEX_HOME`, then `~/.codex` and `~/.codex-account-*`) | Read in `src/token_stats.rs`; set for the systemd user unit via `Environment=DRP_CODEX_HOMES=...` |
+
+`ACC_TRACKER_STATE_DIR` (owned by linux_agent_command_center) is also read to locate the optional ACC tracker state directory.
 
 ## Development
 
@@ -207,7 +216,7 @@ Configure your Discord application ID and enable activity sharing in Discord.
 
 ACC supplies aggregate usage from the tracker state directory.
 The standalone counter reads each configured Codex home's `sessions/` directory.
-Use `DISCORD_CODEX_HOMES` to select instances outside the default locations.
+Use `DRP_CODEX_HOMES` to select instances outside the default locations.
 
 ## License
 

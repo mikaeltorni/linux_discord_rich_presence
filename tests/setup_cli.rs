@@ -291,7 +291,7 @@ fn setup_test_and_once_clear_presence_when_idle() {
     let once = bin()
         .env("HOME", &root)
         .env("XDG_CONFIG_HOME", config)
-        .env_remove("DISCORD_RICH_PRESENCE_CLIENT_ID")
+        .env_remove("DRP_CLIENT_ID")
         .args(["--once", "--state-dir"])
         .arg(&root)
         .arg("--socket")

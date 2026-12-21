@@ -14,7 +14,7 @@ use serde_json::Value;
 /// Returns: explicit configured homes or the default home and numbered Codex accounts.
 fn codex_homes(home: &Path) -> Vec<PathBuf> {
     println!("codex_homes parameters home={home:?}");
-    let configured: Vec<_> = env::var_os("DISCORD_CODEX_HOMES")
+    let configured: Vec<_> = env::var_os("DRP_CODEX_HOMES")
         .iter()
         .flat_map(env::split_paths)
         .filter(|path| !path.as_os_str().is_empty())
