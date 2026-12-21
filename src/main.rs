@@ -47,9 +47,9 @@ fn usage() -> &'static str {
      Usage: linux-discord-rich-presence [OPTIONS]\n\
      Options:\n\
      \x20 --state-dir DIR   Override the automatically discovered optional ACC state directory\n\
-     \x20 DISCORD_CODEX_HOMES overrides Codex home discovery with a colon-separated list.\n\
+     \x20 DRP_CODEX_HOMES overrides Codex home discovery with a colon-separated list.\n\
      \x20 --socket PATH     Discord IPC socket (default: auto-discover discord-ipc-0..9)\n\
-     \x20 --client-id ID    Discord application client id (or $DISCORD_RICH_PRESENCE_CLIENT_ID\n\
+     \x20 --client-id ID    Discord application client id (or $DRP_CLIENT_ID\n\
      \x20                   or ~/.config/linux-discord-rich-presence/client_id)\n\
      \x20 --interval SECS   Update interval in seconds (default: 15)\n\
      \x20 --once            Send one presence update and exit\n\
@@ -95,7 +95,7 @@ fn default_state_dir() -> Option<PathBuf> {
 fn resolve_client_id(args: &Args) -> Option<String> {
     println!("resolve_client_id parameters args_client_id_configured={}", args.client_id.is_some());
     let id = args.client_id.clone()
-        .or_else(|| std::env::var("DISCORD_RICH_PRESENCE_CLIENT_ID").ok())
+        .or_else(|| std::env::var("DRP_CLIENT_ID").ok())
         .or_else(|| std::fs::read_to_string(setup::client_id_file()).ok())
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());

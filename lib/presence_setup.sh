@@ -34,11 +34,46 @@ ldrp_require_counter() {
   return "$status"
 }
 
+# ldrp_env_var_notice - print a notice when an owned environment variable is
+# already defined in the user's system, so the operator knows the daemon will
+# pick that existing value up (or that the installer keeps it).
+# Parameters: $1 - variable name. Returns: 0 always.
+ldrp_env_var_notice() {
+  local var="$1"
+  local where="" value=""
+  if [ -n "${!var+x}" ]; then
+    where="current environment"; value="${!var}"
+  else
+    local rc_file
+    for rc_file in "$TARGET_HOME/.bashrc" "$TARGET_HOME/.profile" "$TARGET_HOME/.zshrc" /etc/environment; do
+      if [ -f "$rc_file" ] && grep -qsE "^[[:space:]]*(export[[:space:]]+)?${var}=" "$rc_file"; then
+        where="$rc_file"
+        value="$(grep -sE "^[[:space:]]*(export[[:space:]]+)?${var}=" "$rc_file" | tail -n1 | cut -d= -f2-)"
+        value="${value//\"/}"; value="${value//\'/}"
+        break
+      fi
+    done
+    if [ -z "$where" ] && command -v systemctl >/dev/null 2>&1; then
+      value="$(systemctl --user show-environment 2>/dev/null | sed -n "s/^${var}=//p" | tail -n1)"
+      if [ -n "$value" ]; then
+        where="systemctl --user show-environment"
+      fi
+    fi
+  fi
+  if [ -n "$where" ]; then
+    printf 'Notice: %s already exists in %s (%s=%s) - the installer will keep it and the daemon will read this value\n' \
+      "$var" "$where" "$var" "$value" >&2
+  fi
+  return 0
+}
+
 # ldrp_install_core - build the Rust daemon and install the binary plus the
 # systemd user unit. Always runs on install; idempotent.
 # Parameters: none. Returns: 0 on success, nonzero on build/install failure.
 ldrp_install_core() {
   printf 'ldrp_install_core parameters=none\n' >&2
+  ldrp_env_var_notice DRP_CLIENT_ID
+  ldrp_env_var_notice DRP_CODEX_HOMES
   ldrp_require_counter || return 1
   local cargo_bin
   cargo_bin="$(command -v cargo || true)"
